@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -337,16 +338,15 @@ fun <T> GlasmioNavigationBar(
         val compactInsetPx = with(density) { (NavigationBarSurfaceHeight - compactSize).toPx() / 2f }
         val expandedHeightPx = with(density) { NavigationBarSurfaceHeight.toPx() }
         val surfaceGeometry = remember(
-            compactProgress, fullWidthPx, compactWidthPx, expandedHeightPx, compactInsetPx, density, compactSize,
+            compactState, fullWidthPx, compactWidthPx, expandedHeightPx, compactInsetPx, density, compactSize,
         ) {
             derivedStateOf {
-                val progress = compactProgress.value
-                val layoutProgress = progress.coerceIn(0f, 1f)
+                val progress = compactState.value
                 NavigationSurfaceGeometry(
                     layoutSize = Size(
-                        lerp(fullWidthPx, compactWidthPx, layoutProgress),
+                        lerp(fullWidthPx, compactWidthPx, progress),
                         with(density) {
-                            androidx.compose.ui.unit.lerp(NavigationBarSurfaceHeight, compactSize, layoutProgress).toPx()
+                            androidx.compose.ui.unit.lerp(NavigationBarSurfaceHeight, compactSize, progress).toPx()
                         },
                     ),
                     visualSize = Size(
@@ -772,7 +772,7 @@ fun <T> GlasmioNavigationBar(
                         indicatorLeft + indicatorWidth / 2f, currentWidth / 2f, indicatorPanelScale.value,
                     )
                 }
-                translationX += compactInsetPx * compactProgress.value * if (isLtr) 1f else -1f
+                translationX += compactInsetPx * compactState.value * if (isLtr) 1f else -1f
             }
         }
         val indicatorBackdropLayerBlock: GraphicsLayerScope.() -> Unit = remember(
@@ -1015,6 +1015,7 @@ fun <T> GlasmioNavigationBar(
                                 } else 0f
                             },
                         )
+                        .testTag("GlasmioNavigationLiftedLens")
                         .then(indicatorBackdropModifier),
                 )
             }

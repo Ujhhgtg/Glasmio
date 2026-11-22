@@ -122,6 +122,28 @@ metric minimum. The result remains in the natural layer's coordinates and is
 subsequently scaled with the sheet. Dividing it by the uniform scale would not
 match the measured native layer values.
 
+## Fitted content resize
+
+`ColorPickerSheetHeightTest` switches the production color picker's Grid, Spectrum
+and Sliders controls with actual touch input, captures the sheet once per rendered
+frame, and checks its lower edge and footer hit targets during resizing. An
+intermediate height is required only when the endpoint heights differ.
+
+`onSizeChanged` reports the animated child's height after measurement. Its anchor
+update is applied in the next composition side effect. Placement therefore uses
+the direct child from the current measure pass:
+
+```text
+displayedTop = effectiveHeight - sideInset - child.height * scale + translation
+displayedBottom = displayedTop + child.height * scale
+                = effectiveHeight - sideInset + translation
+```
+
+That cancellation holds even during the one-frame anchor update, avoiding a bottom
+edge jump caused by combining the previous frame's height with the current child.
+Local test notes are retained in
+`.local-research/followup-20261115/sheets/color-picker-height.md`.
+
 ## Dragging, projection, and target choice
 
 `_UISheetInteraction.init` (`0x1c3c76d8c`) constructs a two-dimensional

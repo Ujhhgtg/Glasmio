@@ -434,7 +434,7 @@ class LiquidMenuMorphMotionTest {
     @Test
     fun cachedContourPreservesSubpixelRootsAcrossOvershootAndReversal() {
         var evaluations = 0L
-        var sampledFrames = 0
+        var previousEvaluations = 0L
         var maximumError = 0f
         listOf(
             source to destination,
@@ -457,16 +457,17 @@ class LiquidMenuMorphMotionTest {
                 )
                 val beforeEvaluations = workspace.totalFieldEvaluations
                 val vertices = workspace.vertices(skin, size)
+                val sampleCount = vertices.size / 2
+                previousEvaluations += sampleCount * 14
                 evaluations += workspace.totalFieldEvaluations - beforeEvaluations
-                sampledFrames++
                 val unchangedEvaluations = workspace.totalFieldEvaluations
                 assertSame("Stable geometry reuses the numeric contour", vertices, workspace.vertices(skin.copy(), size))
                 assertEquals(unchangedEvaluations, workspace.totalFieldEvaluations)
                 val sourceArea = outgoing.width * outgoing.height
                 val incomingArea = frame.bounds.width * frame.bounds.height
                 val center = (outgoing.center * sourceArea + frame.bounds.center * incomingArea) / (sourceArea + incomingArea)
-                repeat(96) { ray ->
-                    val angle = ray * (2.0 * PI / 96.0)
+                repeat(sampleCount) { ray ->
+                    val angle = ray * (2.0 * PI / sampleCount)
                     val direction = Offset(cos(angle).toFloat(), sin(angle).toFloat())
                     var low = 0f
                     var high = hypot(size.width, size.height)
@@ -482,7 +483,6 @@ class LiquidMenuMorphMotionTest {
                 }
             }
         }
-        val previousEvaluations = sampledFrames.toLong() * 96 * 14
         assertTrue("Root certification uses fewer field evaluations than blind bisection",
             evaluations < previousEvaluations * 0.8)
         println("Liquid contour: $evaluations / $previousEvaluations field evaluations; max error $maximumError px")
@@ -532,7 +532,7 @@ class LiquidMenuMorphMotionTest {
                 }
                 // The scalar corner is symmetric under exchanging its physical X/Y insets.
                 // Find that geometric diagonal independently of the polar sample locations.
-                val segment = (0 until 24).first {
+                val segment = (0 until vertices.size / 8).first {
                     diagonalDifference(it, 0.0) <= 0.0 && diagonalDifference(it, 1.0) >= 0.0
                 }
                 var low = 0.0
@@ -568,13 +568,14 @@ class LiquidMenuMorphMotionTest {
                 val skin = LiquidMenuContour(bounds, Offset(34f * density, 34f * density), null, Offset.Zero, 0f)
                 val vertices = workspace.vertices(skin, bounds.size)
                 val controls = workspace.controlPoints(skin, bounds.size)
+                val sampleCount = vertices.size / 2
                 val cornerBand = 34f * density * 1.5286649465560913f + 0.125f
                 var straightSegments = 0
                 var shortestChord = Double.POSITIVE_INFINITY
                 var longestChord = 0.0
-                repeat(96) { segment ->
+                repeat(sampleCount) { segment ->
                     val start = segment * 2
-                    val end = (segment + 1) % 96 * 2
+                    val end = (segment + 1) % sampleCount * 2
                     val x0 = vertices[start].toDouble()
                     val y0 = vertices[start + 1].toDouble()
                     val x1 = vertices[end].toDouble()
@@ -611,6 +612,34 @@ class LiquidMenuMorphMotionTest {
                 assertTrue("Polar rays must exercise unequal physical chord lengths", longestChord > shortestChord * 1.2)
             }
         }
+    }
+
+    @Test
+    fun animatedCornersFollowTheSameFieldBetweenMovingPolarSamples() {
+        var maximumError = 0f
+        listOf(152f, 437f, 578f).forEach { height ->
+            val motion = LiquidMenuMorphMotion().apply {
+                initialize(Rect(300f, 100f, 560f, 188f), Rect(84f, 100f, 560f, 100f + height * 2f), 68f, 2f)
+                retarget(true)
+            }
+            val workspace = LiquidMenuContourWorkspace()
+            repeat(72) { frameIndex ->
+                motion.advanceBy(1f / 120f)
+                if (frameIndex < 8 || frameIndex % 3 != 0) return@repeat
+                val frame = motion.frame
+                val skin = LiquidMenuContour(frame.bounds, Offset(frame.radiusX, frame.radiusY), null, Offset.Zero, frame.smoothing)
+                val vertices = workspace.vertices(skin, skin.exteriorBounds().size)
+                val controls = workspace.controlPoints(skin, skin.exteriorBounds().size)
+                repeat(vertices.size / 2) { segment ->
+                    for (sample in 1..7) {
+                        val (pointX, pointY) = cubicVector(vertices, controls, segment, sample / 8.0)
+                        maximumError = maxOf(maximumError, abs(skin.distance(pointX.toFloat(), pointY.toFloat())))
+                    }
+                }
+            }
+        }
+        println("Animated menu cubic field error: $maximumError px")
+        assertTrue("Moving corner samples must keep their cubic between subpixel field bounds: $maximumError", maximumError < 0.35f)
     }
 
     private fun cubicVector(

@@ -12,6 +12,9 @@ import kotlin.math.exp
 internal object IosAlertMotion {
     const val InitialScale = 1.2f
     const val DurationMillis = 404
+    const val InvisibleOpacity = 1.5f / 255f
+
+    fun isInvisible(opacity: Float): Boolean = opacity < InvisibleOpacity
 
     // UIView's duration-based spring clamps the requested damping ratio (600) to 1.
     // Its solver chooses omega so (1 + omega * duration) * exp(-omega * duration) = .001.
@@ -34,12 +37,18 @@ internal object IosAlertMotion {
         scale: Animatable<Float, AnimationVector1D>,
         opacity: Animatable<Float, AnimationVector1D>,
         dimming: Animatable<Float, AnimationVector1D>,
+        onInvisible: (() -> Unit)? = null,
     ) = coroutineScope {
         val timing = tween<Float>(DurationMillis, easing = Timing)
         // A dismissal keeps the panel's transform and only fades it and its dimming view.
         // Cancellation retains the presentation values for a subsequent reversal (option 6).
         if (visible) launch { scale.animateTo(1f, timing) }
-        launch { opacity.animateTo(if (visible) 1f else 0f, timing) }
+        if (!visible && isInvisible(opacity.value)) onInvisible?.invoke()
+        launch {
+            opacity.animateTo(if (visible) 1f else 0f, timing) {
+                if (!visible && isInvisible(value)) onInvisible?.invoke()
+            }
+        }
         launch { dimming.animateTo(if (visible) 1f else 0f, timing) }
     }
 }

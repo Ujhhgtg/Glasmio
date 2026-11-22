@@ -490,6 +490,7 @@ fun GlasmioPageBody(
     topBarBlurProgress: Float = 0f,
     backdrop: LayerBackdrop = rememberLayerBackdrop(),
     background: (@Composable BoxScope.() -> Unit)? = null,
+    reuseBackdropContent: Boolean = false,
     content: @Composable BoxScope.(PaddingValues) -> Unit,
 ) {
     val appearance = LocalGlassAppearance.current
@@ -498,7 +499,7 @@ fun GlasmioPageBody(
     val progress = topBarBlurProgress.coerceIn(0f, 1f)
     Box(modifier.fillMaxSize()) {
         Box(
-            Modifier.fillMaxSize().glassBackdropSource(backdrop).trackBackdropPosition(backdrop),
+            Modifier.fillMaxSize().glassBackdropSource(backdrop, reuseContent = reuseBackdropContent).trackBackdropPosition(backdrop),
         ) {
             Box(
                 Modifier.matchParentSize()

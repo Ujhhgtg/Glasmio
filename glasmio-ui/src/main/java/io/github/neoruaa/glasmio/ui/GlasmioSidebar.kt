@@ -135,7 +135,7 @@ fun GlasmioSidebarRow(
     val colors = LocalGlassColors.current
     Row(modifier.fillMaxWidth().heightIn(min = 44.dp).clip(Capsule())
         .background(if (selected) colors.content.copy(alpha = .1f) else Color.Transparent)
-        .selectable(selected, interactionSource = null, indication = null, role = Role.Tab, onClick = onClick)
+        .selectable(selected, role = Role.Tab, onClick = onClick)
         .padding(start = 10.dp, end = 16.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -160,7 +160,7 @@ fun GlasmioSidebarSectionHeader(
 ) {
     val colors = LocalGlassColors.current
     Row(modifier.fillMaxWidth().heightIn(min = 54.dp)
-        .then(if (onExpandedChange != null) Modifier.clickable(interactionSource = null, indication = null) {
+        .then(if (onExpandedChange != null) Modifier.clickable {
             onExpandedChange(!expanded)
         } else Modifier)
         .padding(start = 12.dp, end = 16.dp, top = 16.dp),

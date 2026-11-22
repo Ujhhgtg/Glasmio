@@ -6,7 +6,7 @@ import io.github.neoruaa.glasmio.scaffold.*
 
 /** State belongs to a back-stack instance, including repeated visits to the same route. */
 internal class SampleHeaderEntry {
-    var scroll by mutableStateOf<GlasmioHeaderScrollState?>(null)
+    var scroll by mutableStateOf<GlasmioHeaderScrollState?>(GlasmioHeaderScrollState({ 0f }))
     var actions by mutableStateOf<List<GlasmioHeaderAction>?>(null)
 }
 internal val LocalSampleHeaderEntry = staticCompositionLocalOf<SampleHeaderEntry> { error("Missing sample header entry") }

@@ -3234,21 +3234,21 @@ half4 main(half4 src, half4 dst) {
             moveTo(Offset(width * 2.29f / 5f, 28.dp.toPx()))
         }
         compose.runOnIdle {
-            assertEquals(.43f, strengthRequests.last(), .0001f)
+            assertEquals(.395f, strengthRequests.last(), .0001f)
             assertEquals(1, finishes)
             assertEquals(.4f, actual.value)
             assertTrue(modeRequests.isEmpty())
         }
-        assertEquals(.43f, adaptive.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, .0001f)
+        assertEquals(.395f, adaptive.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, .0001f)
         group.performTouchInput { up() }
         compose.runOnIdle { assertEquals(2, finishes) }
         assertEquals(.4f, adaptive.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, .0001f)
-        compose.runOnIdle { actual.value = .43f; direction.value = LayoutDirection.Rtl }
+        compose.runOnIdle { actual.value = .395f; direction.value = LayoutDirection.Rtl }
         group.performTouchInput {
             swipe(Offset(width * 3.4f / 5f, 28.dp.toPx()), Offset(width * 2.2f / 5f, 28.dp.toPx()))
         }
         compose.runOnIdle {
-            assertEquals(.6f, strengthRequests.last(), .0001f)
+            assertEquals(.65f, strengthRequests.last(), .0001f)
             assertEquals(3, finishes)
             assertTrue(modeRequests.isEmpty())
             direction.value = LayoutDirection.Ltr

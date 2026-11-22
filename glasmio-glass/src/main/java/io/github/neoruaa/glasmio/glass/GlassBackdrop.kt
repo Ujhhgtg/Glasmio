@@ -122,6 +122,9 @@ private fun BackdropHost(
 
 fun Modifier.glassBackdropSource(backdrop: LayerBackdrop): Modifier = layerBackdrop(backdrop)
 
+fun Modifier.glassBackdropSource(backdrop: LayerBackdrop, reuseContent: Boolean): Modifier =
+    layerBackdrop(backdrop, reuseContent)
+
 /** Weak values prevent modifier callbacks from retaining their backdrop keys and detached trees. */
 private val backdropSourcePositions = WeakHashMap<LayerBackdrop, WeakReference<LayoutCoordinates>>()
 private val backdropSourceFrames = WeakHashMap<LayerBackdrop, State<Int>>()
@@ -312,11 +315,15 @@ fun rememberRasterizedBackdrop(source: LayerBackdrop): Backdrop {
  * Only sampled pixels use half resolution; text, glass outlines and highlights stay native.
  */
 @Composable
-fun rememberSharedGlassBackdrop(base: Backdrop, source: LayerBackdrop): Backdrop {
+fun rememberSharedGlassBackdrop(base: Backdrop, source: LayerBackdrop): Backdrop =
+    rememberSharedGlassBackdrop(base, source, opaqueSource = false)
+
+@Composable
+fun rememberSharedGlassBackdrop(base: Backdrop, source: LayerBackdrop, opaqueSource: Boolean): Backdrop {
     val full = rememberGraphicsLayer()
     val bottom = rememberGraphicsLayer()
-    return remember(base, source, full, bottom) {
-        SharedGlassBackdrop(base, source, full, bottom)
+    return remember(base, source, full, bottom, opaqueSource) {
+        SharedGlassBackdrop(base, source, full, bottom, opaqueSource)
     }
 }
 
@@ -339,7 +346,9 @@ private class SharedGlassBackdrop(
     private val source: LayerBackdrop,
     fullLayer: GraphicsLayer,
     bottomLayer: GraphicsLayer,
+    opaqueSource: Boolean,
 ) : ViewportBackdrop {
+    private val drawsBase = !opaqueSource || base !== source
     private val full = CrossWindowBackdrop(source, fullLayer, renderScale = 0.5f)
     private val bottom = CrossWindowBackdrop(source, bottomLayer, renderScale = 0.5f,
         captureHeight = BottomCaptureHeight)
@@ -370,7 +379,7 @@ private class SharedGlassBackdrop(
         coordinates: LayoutCoordinates?,
         layerBlock: (GraphicsLayerScope.() -> Unit)?,
     ) {
-        with(base) { drawBackdrop(density, coordinates, layerBlock) }
+        if (drawsBase) with(base) { drawBackdrop(density, coordinates, layerBlock) }
         with(sample(density, coordinates, 0f)) { drawBackdrop(density, coordinates, layerBlock) }
     }
 
@@ -379,7 +388,7 @@ private class SharedGlassBackdrop(
         coordinates: LayoutCoordinates,
         viewport: Rect,
     ) {
-        with(base) { drawBackdrop(density, coordinates, null) }
+        if (drawsBase) with(base) { drawBackdrop(density, coordinates, null) }
         with(sample(density, coordinates, viewport.top)) { drawBackdrop(density, coordinates, null) }
     }
 }

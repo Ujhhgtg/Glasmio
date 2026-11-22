@@ -503,7 +503,7 @@ private fun FloatingNavigationControl(
             } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        val progress = compactProgress.value
+        val progress = compactProgress.value.coerceIn(0f, 1f)
         val controlSize = NavigationBarSurfaceHeight -
             (NavigationBarSurfaceHeight - compactSize) * progress
         GlasmioIconButton(

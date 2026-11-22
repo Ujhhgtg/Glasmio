@@ -107,7 +107,7 @@ data class LiquidMenuContour(
 }
 
 /**
- * Reuse once per menu surface. It preserves all 96 contour samples and certifies each radial
+ * Reuse once per menu surface. It preserves all 144 contour samples and certifies each radial
  * root to 1/32 px, while secant steps and last-frame seeds avoid 14 blind field evaluations.
  */
 class LiquidMenuContourWorkspace {
@@ -196,14 +196,15 @@ class LiquidMenuContourWorkspace {
     internal fun controlPoints(contour: LiquidMenuContour, size: Size): FloatArray {
         if (curveGeometry == contour && curveSize == size) return controls
         vertices(contour, size)
+        val tangentProbe = max(TangentProbe, contour.sampledField()?.step ?: 0f)
         repeat(SampleCount) { index ->
             val offset = index * 2
             val x = points[offset]
             val y = points[offset + 1]
             // Optical normals include ovalization. The physical curve must instead
             // follow the actual zero field, including its Gaussian union when active.
-            val nx = contour.distance(x + TangentProbe, y) - contour.distance(x - TangentProbe, y)
-            val ny = contour.distance(x, y + TangentProbe) - contour.distance(x, y - TangentProbe)
+            val nx = contour.distance(x + tangentProbe, y) - contour.distance(x - tangentProbe, y)
+            val ny = contour.distance(x, y + tangentProbe) - contour.distance(x, y - tangentProbe)
             val length = sqrt(nx * nx + ny * ny)
             if (length > 0.000001f) {
                 tangents[offset] = -ny / length
@@ -293,7 +294,7 @@ class LiquidMenuContourWorkspace {
     }
 
     private companion object {
-        const val SampleCount = 96
+        const val SampleCount = 144
         const val RootTolerance = 1f / 32f
         const val TangentProbe = RootTolerance * 4f
         val Directions = FloatArray(SampleCount * 2).apply {

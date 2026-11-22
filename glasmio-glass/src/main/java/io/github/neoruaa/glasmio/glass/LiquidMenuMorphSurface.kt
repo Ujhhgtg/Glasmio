@@ -78,6 +78,8 @@ fun LiquidMenuMorphSurface(
     sourceMaterialEffect: ((Float) -> RenderEffect)? = null,
     materialContext: GlassMaterialContext? = null,
     sourceNativeMaterial: GlassMaterialSource? = null,
+    sourceTransferred: () -> Boolean = { true },
+    onDrawReady: (() -> Unit)? = null,
     content: @Composable ColumnScope.(LayerBackdrop) -> Unit,
 ) {
     val localDensity = LocalDensity.current
@@ -184,6 +186,10 @@ fun LiquidMenuMorphSurface(
             .then(if (exportChildBackdrop) Modifier.layerBackdrop(childBackdrop).trackBackdropPosition(childBackdrop) else Modifier)
             .drawWithContent {
                 val host = coordinates ?: return@drawWithContent
+                if (!sourceTransferred()) {
+                    onDrawReady?.invoke()
+                    return@drawWithContent
+                }
                 val frame = motion.frame
                 val sourceExtent = motion.sourceBounds.size.minDimension
                 val knownSourceMaterial = sourceNativeMaterial ?: standardSourceMaterial?.takeIf { sourceExtent > 0f }
@@ -431,6 +437,7 @@ fun LiquidMenuMorphSurface(
                     }
                 }
                 if (!sourceHasGlassBackground) drawSourceForeground(frame)
+                onDrawReady?.invoke()
             }
             // Draw the press light with the moving surface. Plain source pixels
             // return outside its contour without acquiring a glass background.

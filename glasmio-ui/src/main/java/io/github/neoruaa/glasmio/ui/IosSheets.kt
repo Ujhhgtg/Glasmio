@@ -4,6 +4,8 @@ import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.view.RoundedCorner
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -24,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -57,6 +58,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -69,7 +71,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -362,19 +364,28 @@ fun GlasmioBottomSheet(
                 val dragInteractions = remember { SheetDragInteractions() }
                 val contentMaterial = IosSheetMaterialContext(
                     isDark = colors.isDark,
-                    vibrancy = when {
-                        largeBackground && closing -> 1f - sheetState.presentationProgress
-                        largeBackground -> 0f
-                        else -> 1f
-                    },
+                    vibrancy = glass.value,
                     groupedListStyle = LocalGlasmioSheetGroupedListStyle.current,
                 )
                 CompositionLocalProvider(LocalIosSheetMaterialContext provides contentMaterial) {
                 GlasmioSheetSurface(
                     modifier = Modifier
-                        .offset {
-                            IntOffset(frame.sideInset.roundToInt(),
-                                (frame.visibleTop + if (controllerTop != null) sheetState.offset - controllerTop else 0f).roundToInt())
+                        .layout { measurable, constraints ->
+                            val child = measurable.measure(constraints)
+                            layout(child.width, child.height) {
+                                val presentationOffset = if (controllerTop != null) sheetState.offset - controllerTop else 0f
+                                val displayedTop = if (contentSized) {
+                                    val detentOffset = sheetState.offset - (controllerTop ?: anchors.large)
+                                    val translation = if (controllerTop != null || detentOffset >= 0f) {
+                                        detentOffset
+                                    } else detentOffset * frame.scale
+                                    effectiveHeight - frame.sideInset - child.height * frame.scale + translation
+                                } else frame.visibleTop + presentationOffset
+                                child.placeRelative(
+                                    frame.sideInset.roundToInt(),
+                                    displayedTop.roundToInt(),
+                                )
+                            }
                         }
                         .width(with(density) { widthPx.toDp() })
                         .graphicsLayer {
@@ -389,7 +400,7 @@ fun GlasmioBottomSheet(
                             orientation = Orientation.Vertical,
                             enabled = visible,
                             interactionSource = dragInteractions,
-                            startDragImmediately = sheetState.isAnimationRunning,
+                            startDragImmediately = false,
                             onDragStarted = { sheetState.beginDrag() },
                             onDragStopped = {
                                 if (dragInteractions.cancelled) sheetState.cancelDrag() else sheetState.endDrag(it)
@@ -428,7 +439,16 @@ fun GlasmioBottomSheet(
                         view = LocalView.current,
                     )
                     Layout(
-                        modifier = Modifier.clip(shape),
+                        modifier = (if (contentSized) Modifier
+                            .onSizeChanged { measuredContentHeight = it.height }
+                            .animateContentSize(
+                                animationSpec = spring(
+                                    dampingRatio = 1f,
+                                    stiffness = IosSheetMotion.stiffness,
+                                    visibilityThreshold = IntSize(1, 1),
+                                ),
+                                alignment = Alignment.BottomCenter,
+                            ) else Modifier).clip(shape),
                         content = {
                             if (topBar == null) {
                                 Column(Modifier.fillMaxWidth().windowInsetsPadding(navigationInsets)) {
@@ -497,7 +517,6 @@ fun GlasmioBottomSheet(
                             minHeight = if (contentSized) 0 else height,
                             maxHeight = height,
                         ))
-                        if (contentSized && measuredContentHeight != child.height) measuredContentHeight = child.height
                         layout(child.width, child.height) { child.place(0, 0) }
                     }
                 }

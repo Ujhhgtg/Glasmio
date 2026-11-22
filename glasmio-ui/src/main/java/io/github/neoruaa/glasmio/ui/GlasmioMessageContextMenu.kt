@@ -1,5 +1,6 @@
 package io.github.neoruaa.glasmio.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
@@ -37,6 +38,7 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import kotlin.math.min
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
 
 /** A retained message preview, Tapback picker, and action menu in one modal window. */
 @Composable
@@ -66,6 +68,8 @@ fun GlasmioMessageContextMenu(
     var retainedActions by remember { mutableStateOf(actions) }
     var retainedReactions by remember { mutableStateOf(reactions) }
     var alive by remember { mutableStateOf(false) }
+    var previewDrawReady by remember { mutableStateOf(false) }
+    var sourceHidden by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val progress = remember { Animatable(0f) }
     val topInset = WindowInsets.safeDrawing.getTop(density)
@@ -73,6 +77,9 @@ fun GlasmioMessageContextMenu(
     val leftInset = WindowInsets.safeDrawing.getLeft(density, LocalLayoutDirection.current)
     val rightInset = WindowInsets.safeDrawing.getRight(density, LocalLayoutDirection.current)
     val close: (() -> Unit) -> Unit = { action -> pendingAction = action; currentExpandedChange(false) }
+    BackHandler(enabled = expanded || alive) {
+        if (expanded) currentExpandedChange(false)
+    }
     LaunchedEffect(expanded, source != null) {
         if (expanded && source != null) {
             pendingAction = null
@@ -83,9 +90,12 @@ fun GlasmioMessageContextMenu(
                 retainedReactions = if (onReaction != null) reactions.toList() else emptyList()
                 pendingAction = null
                 progress.snapTo(0f)
+                previewDrawReady = false
                 alive = true
             }
-            progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 385.5314f))
+            snapshotFlow { previewDrawReady }.first { it }
+            sourceHidden = true
+            progress.animateTo(1f, MessageContextMotion.EnterSpring)
         } else if (alive) {
             val actionAtClose = pendingAction
             val started = withFrameNanos { it }
@@ -94,9 +104,12 @@ fun GlasmioMessageContextMenu(
             progress.animateTo(0f, spring(dampingRatio = 0.85f,
                 stiffness = if (pendingAction != null) 322.2728f else 246.7401f))
             if (retainedReactions.isNotEmpty()) {
-                val retainedNanos = MessageContextMotion.ExitRetentionMillis * 1_000_000
+                val retainedNanos = MessageContextMotion.ExitDurationMillis * 1_000_000
                 while (withFrameNanos { it } - started < retainedNanos) { /* Keep the native tail channels mounted. */ }
             }
+            sourceHidden = false
+            withFrameNanos { }
+            withFrameNanos { }
             alive = false
             session = null
             pendingAction = null
@@ -117,7 +130,7 @@ fun GlasmioMessageContextMenu(
             if (alive && session != next) currentExpandedChange(false)
         }
         .drawWithContent {
-            if (!alive) {
+            if (!sourceHidden) {
                 sourceLayer.record { this@drawWithContent.drawContent() }
                 drawLayer(sourceLayer)
             }
@@ -140,8 +153,8 @@ fun GlasmioMessageContextMenu(
         val positionProvider = remember { object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
         } }
-        Popup(positionProvider, onDismissRequest = { currentExpandedChange(false) }, properties = PopupProperties(
-            focusable = expanded, dismissOnBackPress = expanded, dismissOnClickOutside = expanded,
+        Popup(positionProvider, onDismissRequest = { if (expanded) currentExpandedChange(false) }, properties = PopupProperties(
+            focusable = true, dismissOnBackPress = true, dismissOnClickOutside = expanded,
             clippingEnabled = false,
         )) {
             val dimmingLayer = rememberLayerBackdrop()
@@ -185,7 +198,10 @@ fun GlasmioMessageContextMenu(
                                 color = Color.Black
                                 alpha = (if (colors.isDark) 0.48f else 0.28f) * progress.value.coerceIn(0f, 1f)
                             }
-                            .drawWithContent { drawLayer(sourceLayer) })
+                            .drawWithContent {
+                                if (sourceHidden) drawLayer(sourceLayer)
+                                previewDrawReady = true
+                            })
                     }
                     val menu = placement.menu
                     Box(Modifier.at(menu.translate(Offset(-marginPx, -marginPx)))

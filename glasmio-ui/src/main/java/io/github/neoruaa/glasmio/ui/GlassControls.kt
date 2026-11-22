@@ -501,8 +501,6 @@ fun GlasmioCard(
             )
             .then(
                 if (onClick != null) Modifier.clickable(
-                    interactionSource = null,
-                    indication = null,
                     role = Role.Button,
                     onClick = onClick,
                 ) else Modifier,

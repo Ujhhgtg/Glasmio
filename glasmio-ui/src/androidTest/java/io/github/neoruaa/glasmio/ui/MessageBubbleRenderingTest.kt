@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -23,6 +24,47 @@ import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
 class MessageBubbleRenderingTest {
+
+    @Test fun tapbackClipUsesOneFilledUnionWithoutHolesAtOverlappingPrimitives() {
+        val density = Density(2f)
+        val geometry = reactionGeometry(360f, MessageContextMotion.PickerHeight, 280f, true,
+            FloatArray(MessageContextMotion.Channel.entries.size) { 1f })
+        val shape = reactionMaterialShape(geometry, ReactionBridgeBuilder(), density, MessageContextMotion.PickerHeight)
+        val size = Size(720f, 228.48f)
+        val outline = shape.createOutline(size, LayoutDirection.Ltr, density) as Outline.Generic
+        val bitmap = Bitmap.createBitmap(720, 229, Bitmap.Config.ARGB_8888)
+        Canvas(bitmap).drawPath(outline.path.asAndroidPath(), Paint().apply { color = android.graphics.Color.BLUE })
+        for (point in listOf(geometry.pill.center, geometry.emoji, geometry.medium, geometry.small,
+            Offset(geometry.emoji.x, MessageContextMotion.PickerHeight - 2f), (geometry.emoji + geometry.medium) * .5f)) {
+            assertTrue("Overlapping clockwise contours must stay filled at $point",
+                bitmap.getPixel((point.x * 2f).roundToInt(), (point.y * 2f).roundToInt()) != 0)
+        }
+        bitmap.recycle()
+    }
+
+    @Test fun interruptedTapbackShapesNeverContainDegenerateNativePrimitivesOrInvalidPaths() {
+        val bridges = ReactionBridgeBuilder()
+        for (density in listOf(1f, 2.625f, 3.25f)) {
+            for (enteredMillis in listOf(8L, 64L, 101L, 110L, 128L, 192L, 320L)) {
+                val entered = MessageContextMotion.Channel.entries.map { channel ->
+                    MessageContextMotion.value(channel, enteredMillis * 1_000_000, true)
+                }
+                for (exitingMicros in listOf(0L, 80_000L, 320_000L, 335_000L, 336_000L, 336_500L, 337_000L, 429_000L)) {
+                    val values = FloatArray(entered.size) { index ->
+                        entered[index] * MessageContextMotion.value(
+                            MessageContextMotion.Channel.entries[index], exitingMicros * 1000, false,
+                        )
+                    }
+                    val geometry = reactionGeometry(360f, MessageContextMotion.PickerHeight, 280f, true, values)
+                    val scale = Density(density)
+                    val shape = reactionMaterialShape(geometry, bridges, scale, MessageContextMotion.PickerHeight)
+                    val outline = shape.createOutline(Size(360f * density, 114.24f * density), LayoutDirection.Ltr, scale) as Outline.Generic
+                    val points = outline.path.asAndroidPath().approximate(0.01f)
+                    assertTrue("Interrupted Tapback paths must contain finite points", points.all { it.isFinite() })
+                }
+            }
+        }
+    }
 
     @Test fun everyNativeTapbackDecodesAsAnAnimatedImageAtItsOriginalResolution() {
         val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources

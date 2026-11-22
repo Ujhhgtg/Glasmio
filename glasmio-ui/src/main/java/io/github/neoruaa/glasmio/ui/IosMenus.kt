@@ -48,6 +48,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -233,6 +234,8 @@ fun GlasmioContextMenu(
     morphSourceUsesShadowLift: Boolean = true,
     morphSourceUsesInnerShadows: Boolean = true,
     morphSourceNativeMaterial: GlassMaterialSource? = null,
+    morphSourceTransferred: () -> Boolean = { true },
+    onMorphDrawReady: (() -> Unit)? = null,
     content: @Composable ColumnScope.(LayerBackdrop) -> Unit,
 ) {
     if (!visible) return
@@ -377,6 +380,8 @@ fun GlasmioContextMenu(
                         menuScale = menuScale,
                         transformOrigin = startOrigin,
                         highlight = interactiveHighlight,
+                        sourceTransferred = morphSourceTransferred,
+                        onDrawReady = onMorphDrawReady,
                         content = { childBackdrop -> retainedContent(this, childBackdrop) },
                     )
                 } else Column(
@@ -479,6 +484,7 @@ fun GlasmioMenu(
     DisposableEffect(sourceAnchor) { onDispose { sourceAnchor.release() } }
     var morphSourceBounds by remember { mutableStateOf<Rect?>(null) }
     var surfaceReady by remember { mutableStateOf(false) }
+    var morphDrawReady by remember { mutableStateOf(false) }
     var measuredMorphTarget by remember { mutableStateOf<Rect?>(null) }
     var positionAnchorBounds by remember { mutableStateOf<Rect?>(null) }
     val usesMorph = morphSourceBounds != null
@@ -492,6 +498,7 @@ fun GlasmioMenu(
             transitionStarted = true
             if (!popupAlive) {
                 surfaceReady = false
+                morphDrawReady = false
                 measuredMorphTarget = null
                 positionAnchorBounds = externalAnchorBounds
                 if (usesAnchorMorph) {
@@ -508,7 +515,7 @@ fun GlasmioMenu(
             if (morphSourceBounds != null) {
                 snapshotFlow { surfaceReady }.first { it }
                 if (!sourceAnchor.isAcquired || !liquidMotion.initialized) {
-                    morphSourceBounds = sourceAnchor.acquire()?.translate(windowScreenOffset) ?: morphSourceBounds
+                    morphSourceBounds = sourceAnchor.acquire(hideSource = false)?.translate(windowScreenOffset) ?: morphSourceBounds
                     liquidMotion.initialize(
                         morphSourceBounds!!,
                         requireNotNull(measuredMorphTarget),
@@ -520,6 +527,8 @@ fun GlasmioMenu(
                 // Reopening during collapse retains the live contour and every velocity.
                 // Its content may have changed while the source lease remained acquired.
                 liquidMotion.updateTarget(requireNotNull(measuredMorphTarget), with(density) { 34.dp.toPx() })
+                snapshotFlow { morphDrawReady }.first { it }
+                sourceAnchor.hideSource()
             }
             coroutineScope {
                 if (morphSourceBounds != null) launch {
@@ -554,6 +563,11 @@ fun GlasmioMenu(
                 } else {
                     launch { menuAlpha.animateTo(0f, tween(300)) }
                 }
+            }
+            if (sourceAnchor.isAcquired) {
+                sourceAnchor.showSource()
+                withFrameNanos { }
+                withFrameNanos { }
             }
             sourceAnchor.release()
             popupAlive = false
@@ -609,7 +623,7 @@ fun GlasmioMenu(
                 .drawWithContent {
                     // A local anchor's outer layer already hides its live pixels. Let
                     // the inner content update its portal when the selection changes.
-                    val alpha = if (!ownsLocalAnchor && sourceAnchor.isAcquired && !sourceAnchor.isGroupedSource && sourceAnchor.portal != null) {
+                    val alpha = if (!ownsLocalAnchor && sourceAnchor.isSourceHidden && !sourceAnchor.isGroupedSource && sourceAnchor.portal != null) {
                         0f
                     } else if (keepAnchorVisible || usesMorph) {
                         1f
@@ -791,11 +805,13 @@ fun GlasmioMenu(
                             morphSourceUsesShadowLift = sourceAnchor.sourceUsesShadowLift,
                             morphSourceUsesInnerShadows = sourceAnchor.sourceUsesInnerShadows,
                             morphSourceNativeMaterial = sourceAnchor.sourceNativeMaterial,
+                            morphSourceTransferred = { sourceAnchor.isSourceHidden },
                             morphShaderPrograms = sourceAnchor.shaderPrograms,
                             onMorphReady = { target ->
                                 if (usesMorph) measuredMorphTarget = target
                                 surfaceReady = true
                             },
+                            onMorphDrawReady = { morphDrawReady = true },
                         ) { childBackdrop ->
                             content(childBackdrop) { onExpandedChange(false) }
                         }
@@ -830,8 +846,6 @@ fun <T> GlasmioPopUpButton(
                     .height(44.dp)
                     .clickable(
                         enabled = enabled,
-                        interactionSource = null,
-                        indication = null,
                         role = Role.Button,
                         onClick = openMenu,
                     ),

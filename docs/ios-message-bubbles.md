@@ -53,6 +53,28 @@ use native ChatKit animation frames, losslessly encoded as animated WebP at 60 F
 play once when the picker appears, retain their final frame, and continue through the
 dismissal until the picker is disposed. Custom reactions display the host's emoji.
 
+Dismissal ends each shrinking channel at its first zero crossing. With the current
+exit spring, the final delayed emoji channel finishes in about 430 ms. Retaining the
+popup for a fixed 900 ms allowed a second, nearly invisible positive spring lobe to
+produce a late shadow while the full-screen window still intercepted input. The
+window now follows visible motion and the preview returns ownership to the transcript
+before the popup is removed. Entry similarly retains the original message until the
+preview window is ready to draw. Original and preview pixels use the same ownership
+flag with opposite conditions, so the retained window never draws a second copy over
+the returned message during its final frames.
+Local lifecycle findings are retained in `.local-research/menu-lifecycle/findings.md`.
+
+The retained popup owns Back through dismissal, including the interval after its
+interactive actions stop. A second Back closes no underlying page. Entry keeps the
+same physical spring and overshoot, with a subpixel normalized finish tolerance.
+
+Reaction primitives are checked after conversion to physical pixel bounds. Shrinking
+extents below 1/32 px are omitted consistently from the material field and the clip.
+The foreground clip uses clockwise NonZero contours for its filled union; sampled
+bridges contribute only closed, nonzero-area contours. This avoids boolean operations
+on vanishing paths during rapid interruption. Matching release-DEX attribution and
+the investigation are retained in `.local-research/followup-20261115/messages/`.
+
 ## Supporting evidence
 
 Research artifacts remain outside source control:

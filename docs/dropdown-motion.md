@@ -83,3 +83,25 @@ The source also declares whether its static surface uses shadow lifting and inne
 shadows. Their coverage interpolates to the menu rather than switching at the last
 frame. Prominent and custom surfaces therefore retain their own optical backing
 instead of inheriting navigation-only treatment before the live anchor returns.
+
+Popup source ownership and visibility are independent. The source stays visible while
+the popup is measured and records its first frame, then the retained portal owns its
+pixels. At dismissal, the source becomes visible before the popup window is removed;
+the portal remains valid through that final main-window frame. The same ownership
+flag makes the live source and the popup surrogate mutually exclusive, including
+the source glass material. Both draw callbacks read that flag directly; copying it
+through composition can leave the popup drawing the previous frame's ownership.
+Keeping the popup window and portal alive does not draw
+a second copy over translucent source pixels. The closing-handoff screenshot
+regression checks a half-transparent source against its original color.
+
+Animated Gaussian fields use a tangent probe at least one field texel wide. A
+subpixel probe on a 2–10 px bilinear field follows individual cell derivatives, causing
+the fitted corner tangent to change at grid crossings. Analytic resting fields keep
+their existing subpixel probe. The animated-corner regression checks cubic deviation
+from the scalar field throughout expansion, in addition to resting curvature.
+The contour uses 144 radial samples so a tall menu's corners retain enough physical
+samples while the radius changes. In the moving fixtures, the maximum cubic field
+deviation falls from 0.505 px to 0.149 px; this changes menu contour work only.
+Local investigation and the original numeric failure are retained under
+`.local-research/menu-lifecycle/`.

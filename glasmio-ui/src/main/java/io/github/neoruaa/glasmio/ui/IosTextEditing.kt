@@ -193,7 +193,9 @@ fun GlasmioEditableText(
     }
     val colors = LocalGlassColors.current
     SideEffect {
-        if (editor.value.text != value.text) {
+        if (editor.value.text != value.text ||
+            !editor.value.selection.collapsed && value.selection.collapsed && !editor.touching && editor.draggingHandle == null
+        ) {
             editor.showHandles = false
             editor.dismissMenu()
         }
@@ -300,9 +302,10 @@ fun GlasmioEditableText(
             value = value,
             onValueChange = { next ->
                 val textEdited = editor.value.text != next.text
+                val selectionCollapsed = !editor.value.selection.collapsed && next.selection.collapsed
                 editor.value = next
                 if (!editor.touching && editor.draggingHandle == null) {
-                    if (textEdited) {
+                    if (textEdited || selectionCollapsed) {
                         editor.showHandles = false
                         editor.dismissMenu()
                     } else {
@@ -697,6 +700,15 @@ internal class GlasmioTextEditor(
         toolbar.hide()
     }
     fun dismiss() { dismissMenu(); touching = false; pointerScreen = null; magnifierSource = null; magnifierRetainedSource = null; showHandles = false; draggingHandle = null; fixedHandleOffset = null }
+
+    fun dismissSelection() {
+        dismiss()
+        if (!value.selection.collapsed) {
+            val next = value.copy(selection = TextRange(value.selection.end))
+            value = next
+            change(next)
+        }
+    }
 
     fun showMenuAfterGesture(fromHandle: Boolean = false) {
         val generation = interactionGeneration

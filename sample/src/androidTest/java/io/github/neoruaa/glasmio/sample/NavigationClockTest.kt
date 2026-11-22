@@ -34,6 +34,86 @@ import org.junit.runner.RunWith
 class NavigationClockTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun headerAndSystemBackReverseAnEnteringPage() {
+        val stack = mutableStateListOf("A")
+        val motion = GlasmioNavHeaderMotion("A")
+        var pops = 0
+        val onBack = {
+            if (stack.size > 1) {
+                pops++
+                stack.removeAt(stack.lastIndex)
+            }
+            Unit
+        }
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        rule.setContent {
+            GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                GlasmioNavigationScaffold(motion, header = { entry ->
+                    GlasmioHeaderSpec("Title $entry", leading = if (entry == "A") emptyList() else listOf(
+                        GlasmioHeaderGroup("navigation", listOf(
+                            GlasmioHeaderAction("back", "back", "Back", onBack) { Text("Back") },
+                        )),
+                    ))
+                }) {
+                    GlasmioNavDisplay(stack, motion, onBack = onBack, entryProvider = { key ->
+                        NavEntry(key, contentKey = key) {
+                            Box(Modifier.fillMaxSize().background(Color.White).testTag("reversing-page-$key"))
+                        }
+                    })
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        try {
+            repeat(3) { action ->
+                val key = "B$action"
+                rule.runOnUiThread { stack.add(key) }
+                rule.mainClock.advanceTimeBy(80)
+                val before = rule.onNodeWithTag("reversing-page-$key").fetchSemanticsNode().boundsInRoot
+                assertTrue("The page must still be entering", before.left > 1f)
+                val handoffTime = rule.mainClock.currentTime
+                when (action) {
+                    0 -> rule.onNodeWithContentDescription("Back")
+                        .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
+                    1 -> rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+                    else -> rule.runOnUiThread {
+                        rule.activity.onBackPressedDispatcher.dispatchOnBackStarted(
+                            BackEventCompat(0f, 100f, 0f, BackEventCompat.EDGE_LEFT),
+                        )
+                        rule.activity.onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+                assertEquals("Back must retain the sampled clock time", handoffTime, rule.mainClock.currentTime)
+                val reversed = rule.onNodeWithTag("reversing-page-$key").fetchSemanticsNode().boundsInRoot
+                assertEquals("Back retains the presented position while retargeting", before.left, reversed.left, 2f)
+                val positions = mutableListOf<Pair<Long, Float>>()
+                repeat(8) {
+                    rule.mainClock.advanceTimeByFrame()
+                    positions += rule.mainClock.currentTime to
+                        rule.onNodeWithTag("reversing-page-$key").fetchSemanticsNode().boundsInRoot.left
+                }
+                val later = positions.last().second
+                assertTrue("The interrupted page must move toward its exit: action=$action, before=${before.left}, " +
+                    "reversed=${reversed.left}, later=$later, handoff=$handoffTime, positions=$positions, " +
+                    "frame=${motion.frame.value}, stack=${stack.toList()}", later > reversed.left)
+                rule.mainClock.advanceTimeBy(1_200)
+                rule.onNodeWithTag("reversing-page-$key").assertDoesNotExist()
+                assertEquals(0f, rule.onNodeWithTag("reversing-page-A").fetchSemanticsNode().boundsInRoot.left, 1f)
+                rule.onAllNodesWithContentDescription("Back").assertCountEquals(0)
+                rule.runOnUiThread {
+                    assertEquals(listOf("A"), stack.toList())
+                    assertEquals(action + 1, pops)
+                    assertEquals(GlasmioNavigationPhase.Idle, motion.frame.value.phase)
+                    assertEquals("A", motion.committedKey)
+                }
+            }
+            rule.runOnUiThread { assertEquals("Every Back route must finish the interrupted entry", 3, pops) }
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun swipeDuringPushAndExternalNavigationRetainsThePresentedPage() {
         val stack = mutableStateListOf("A")
         val motion = GlasmioNavHeaderMotion("A")
@@ -270,7 +350,9 @@ class NavigationClockTest {
             GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
                 GlasmioNavigationScaffold(motion, header = { entry ->
                     headerCalls++
-                    GlasmioHeaderSpec("Title $entry", trailing = listOf(GlasmioHeaderGroup("primary", listOf(
+                    GlasmioHeaderSpec("Title $entry", leading = listOf(GlasmioHeaderGroup("navigation", listOf(
+                        GlasmioHeaderAction("navigation", "back", "Navigation action", {}) { Text("Back") },
+                    ))), trailing = listOf(GlasmioHeaderGroup("primary", listOf(
                         GlasmioHeaderAction("same.action", "moon", "Stable action", {
                             actionFrames += motion.frame.value
                         }) {

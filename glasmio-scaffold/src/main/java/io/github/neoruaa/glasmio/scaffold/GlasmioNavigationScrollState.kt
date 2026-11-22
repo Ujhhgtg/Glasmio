@@ -41,7 +41,7 @@ class GlasmioNavigationScrollState internal constructor(initialCompact: Boolean)
     var isCompact by mutableStateOf(initialCompact)
         private set
 
-    /** Physical target spring, including its small overshoot. Clamp only opacity or hit geometry. */
+    /** Physical target spring; consumers bound capsule dimensions to their layout endpoints. */
     var compactProgress: State<Float> = mutableFloatStateOf(if (initialCompact) 1f else 0f)
         internal set
 

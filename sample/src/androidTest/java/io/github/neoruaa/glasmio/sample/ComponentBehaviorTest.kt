@@ -54,6 +54,8 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
+import io.github.neoruaa.glasmio.glass.glasmioMenuAnchor
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdge
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
 import io.github.neoruaa.glasmio.icons.SfSymbol
@@ -1146,6 +1148,7 @@ class ComponentBehaviorTest {
         var expanded by mutableStateOf(false)
         var entries by mutableStateOf((1..6).map { "Entry $it" })
         var measuredMenu: androidx.compose.ui.geometry.Rect? = null
+        val menuAnchor = GlasmioMenuAnchorState()
         content {
             GlasmioTheme(isDark = false, appearance = GlassAppearance(reduceTransparency = true)) {
                 GlasmioMenu(
@@ -1156,10 +1159,11 @@ class ComponentBehaviorTest {
                     alignToAnchorStart = true,
                     menuWidth = 180.dp,
                     exportChildBackdrop = false,
+                    menuAnchorState = menuAnchor,
                     onMenuBoundsChanged = { measuredMenu = it },
                     anchor = { open ->
                         Text("Dynamic menu", color = LocalGlassColors.current.accent,
-                            modifier = Modifier.height(44.dp).clickable(onClick = open))
+                            modifier = Modifier.glasmioMenuAnchor(menuAnchor).height(44.dp).clickable(onClick = open))
                     },
                 ) { backdrop, close ->
                     entries.forEach { entry -> GlasmioMenuItem(entry, close, backdrop = backdrop) }
@@ -1202,7 +1206,9 @@ class ComponentBehaviorTest {
             rule.runOnIdle { measuredMenu = null; expanded = true }
             rule.waitUntil(10_000) {
                 rule.mainClock.advanceTimeByFrame()
-                measuredMenu != null && rule.onAllNodes(isPopup()).fetchSemanticsNodes().size == 1
+                rule.waitForIdle()
+                measuredMenu != null && menuAnchor.isSourceHidden &&
+                    rule.onAllNodes(isPopup()).fetchSemanticsNodes().size == 1
             }
             rule.mainClock.advanceTimeBy(if (settled) 3_500 else 64)
             rule.waitForIdle()
@@ -1754,9 +1760,18 @@ class SampleNavigationBehaviorTest {
 
     private fun openCatalogEntry(route: String) {
         val entry = hasTestTag("catalog-$route")
-        rule.onNode(hasScrollAction() and SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex) and
-            hasAnyAncestor(hasTestTag("component-catalog"))).performScrollToNode(entry)
-        rule.onNode(entry).assertIsDisplayed().performClick()
+        val list = rule.onNode(hasScrollAction() and SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex) and
+            hasAnyAncestor(hasTestTag("component-catalog")))
+        list.performScrollToNode(entry)
+        val target = rule.onNode(entry)
+        val viewport = list.fetchSemanticsNode().boundsInRoot
+        val distance = target.fetchSemanticsNode().boundsInRoot.center.y - (viewport.top + viewport.height * .4f)
+        if (distance > 0f) list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, distance) }
+        val center = target.fetchSemanticsNode().boundsInRoot.center
+        val bar = rule.onAllNodesWithTag("sample-bottom-bar").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+        assertTrue("Catalog $route must be tappable above the floating navigation: center=$center, bar=$bar",
+            bar == null || !bar.contains(center))
+        target.assertIsDisplayed().performClick()
     }
 
     @Test fun catalogGlassPreviewOpensMaterialsAndReturnsHome() {
@@ -1997,6 +2012,7 @@ class SampleNavigationBehaviorTest {
             awaitSampleHome()
             rule.activityRule.scenario.onActivity {
                 assertEquals(android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT, it.window.colorMode)
+                assertFalse(it.window.isStatusBarContrastEnforced)
             }
             rule.onNodeWithTag("demo-fps-counter").assertDoesNotExist()
             rule.onNode(tab and hasContentDescription("Settings")).performClick().assertIsSelected()
@@ -2013,18 +2029,10 @@ class SampleNavigationBehaviorTest {
             awaitSettings(beforeHdr)
             option("settings-hdr-effects").assertIsOn()
 
-            val beforeReduce = rule.activity
-            rule.onNodeWithText("Reduce Transparency").performScrollTo().performClick()
-            awaitSettings(beforeReduce)
-            option("settings-hdr-effects").assertIsOn().assertIsNotEnabled()
+            rule.onNodeWithText("Reduce Transparency").assertDoesNotExist()
             rule.activityRule.scenario.onActivity {
-                assertEquals(android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT, it.window.colorMode)
+                assertFalse(it.window.isStatusBarContrastEnforced)
             }
-            assertEquals(DemoPreferences(dark = true, reduceTransparency = true, hdrEffects = true,
-                rtl = true, separateNavigationItem = false), DemoPreferences.load(context, systemDark = false))
-            val beforeRestore = rule.activity
-            rule.onNodeWithText("Reduce Transparency").performScrollTo().performClick()
-            awaitSettings(beforeRestore)
             option("settings-hdr-effects").assertIsEnabled().assertIsOn()
             rule.onNodeWithTag("settings-fps-counter").performScrollTo().performClick()
             option("settings-fps-counter").assertIsOn()
@@ -2045,6 +2053,7 @@ class SampleNavigationBehaviorTest {
             option("settings-hdr-effects").assertIsOff()
             rule.activityRule.scenario.onActivity {
                 assertEquals(android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT, it.window.colorMode)
+                assertFalse(it.window.isStatusBarContrastEnforced)
             }
             if (rule.onAllNodes(tab).fetchSemanticsNodes().size < 5) {
                 rule.onNode(tab and hasContentDescription("Settings")).performClick()

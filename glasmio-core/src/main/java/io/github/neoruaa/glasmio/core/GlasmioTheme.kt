@@ -3,6 +3,7 @@ package io.github.neoruaa.glasmio.core
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalContentColor
@@ -111,6 +112,7 @@ fun GlasmioTheme(
     val sizedTypography = if (dynamicTypeSize == null) typography
         else textStyles.resizeMaterialTypography(typography)
     val materialTypography = remember(sizedTypography, letterSpacing) { sizedTypography.withLetterSpacing(letterSpacing) }
+    val indication = remember(colors.isDark) { GlasmioIndication(if (colors.isDark) Color.White else Color.Black) }
     CompositionLocalProvider(
         LocalGlassColors provides colors,
         LocalGlassAppearance provides appearance,
@@ -121,7 +123,9 @@ fun GlasmioTheme(
         LocalGlasmioLetterSpacing provides letterSpacing,
         LocalContentColor provides colors.content,
     ) {
-        MaterialTheme(colorScheme, shapes.materialShapes(), materialTypography, content)
+        MaterialTheme(colorScheme, shapes.materialShapes(), materialTypography) {
+            CompositionLocalProvider(LocalIndication provides indication, content = content)
+        }
     }
 }
 

@@ -73,7 +73,7 @@ fun GlasmioSheetSurface(
     val appearance = LocalGlassAppearance.current
     val inheritedMaterial = LocalIosSheetMaterialContext.current
         ?: IosSheetMaterialContext(
-            colors.isDark, if (glassFraction >= 0.5f) 1f else 0f,
+            colors.isDark, glassFraction.coerceIn(0f, 1f),
             LocalGlasmioSheetGroupedListStyle.current,
         )
     val resolvedMaterial = if (materialContext.adaptive) inheritedMaterial.copy(isDark = materialContext.isDark) else inheritedMaterial

@@ -39,7 +39,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -116,7 +116,7 @@ internal fun GlasmioMessageReactionBar(
         entering = expanded
         elapsed = 0L
         val start = withFrameNanos { it }
-        val duration = if (expanded) MessageContextMotion.EnterDurationMillis else MessageContextMotion.ExitRetentionMillis
+        val duration = if (expanded) MessageContextMotion.EnterDurationMillis else MessageContextMotion.ExitDurationMillis
         while (elapsed < duration * 1_000_000) elapsed = withFrameNanos { it } - start
     }
     val progress = values()
@@ -195,7 +195,7 @@ internal fun GlasmioMessageReactionBar(
     }
 }
 
-private data class ReactionGeometry(
+internal data class ReactionGeometry(
     val pill: Rect,
     val emoji: Offset, val emojiRadius: Float,
     val medium: Offset, val mediumRadius: Float,
@@ -204,7 +204,7 @@ private data class ReactionGeometry(
 )
 
 /** SelectionLayout: 44pt emoji, 15.84pt medium, 7.92pt small; outgoing reverses the angles. */
-private fun reactionGeometry(width: Float, height: Float, x: Float, right: Boolean, p: FloatArray): ReactionGeometry {
+internal fun reactionGeometry(width: Float, height: Float, x: Float, right: Boolean, p: FloatArray): ReactionGeometry {
     fun value(c: MessageContextMotion.Channel) = p[c.ordinal]
     fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
     val stage = value(MessageContextMotion.Channel.StageSize).coerceAtLeast(0f)
@@ -243,17 +243,25 @@ private fun reactionGeometry(width: Float, height: Float, x: Float, right: Boole
     )
 }
 
-private fun reactionMaterialShape(geometry: ReactionGeometry, bridges: ReactionBridgeBuilder, density: Density, pillHeight: Float): Shape = with(density) {
-    fun Rect.pixels() = Rect(left.dp.toPx(), top.dp.toPx(), right.dp.toPx(), bottom.dp.toPx())
-    val capsules = buildList {
-        val pill = geometry.pill.pixels()
-        if (pill.width > 0f && pill.height > 0f) add(LiquidContactCapsule(pill.size, pill))
-        for ((center, radius) in listOf(geometry.emoji to geometry.emojiRadius, geometry.medium to geometry.mediumRadius, geometry.small to geometry.smallRadius)) {
-            if (radius <= 0f) continue
-            val bounds = Rect((center.x - radius).dp.toPx(), (center.y - radius).dp.toPx(), (center.x + radius).dp.toPx(), (center.y + radius).dp.toPx())
-            add(LiquidContactCapsule(bounds.size, bounds))
-        }
-    }
+private const val MinimumReactionExtentPx = 1f / 32f
+
+private fun Rect.reactionPixelBounds(density: Density): Rect? = with(density) {
+    Rect(left.dp.toPx(), top.dp.toPx(), right.dp.toPx(), bottom.dp.toPx())
+        .takeIf { it.width >= MinimumReactionExtentPx && it.height >= MinimumReactionExtentPx }
+}
+
+private fun reactionCircleBounds(center: Offset, radius: Float, density: Density): Rect? =
+    Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius).reactionPixelBounds(density)
+
+internal fun reactionPrimitiveBounds(geometry: ReactionGeometry, density: Density): List<Rect> = buildList {
+    geometry.pill.reactionPixelBounds(density)?.let(::add)
+    reactionCircleBounds(geometry.emoji, geometry.emojiRadius, density)?.let(::add)
+    reactionCircleBounds(geometry.medium, geometry.mediumRadius, density)?.let(::add)
+    reactionCircleBounds(geometry.small, geometry.smallRadius, density)?.let(::add)
+}
+
+internal fun reactionMaterialShape(geometry: ReactionGeometry, bridges: ReactionBridgeBuilder, density: Density, pillHeight: Float): Shape = with(density) {
+    val capsules = reactionPrimitiveBounds(geometry, density).map { bounds -> LiquidContactCapsule(bounds.size, bounds) }
     NavigationGlassUnionShape(ReactionBalloonShape(geometry, bridges), capsules,
         geometry.smoothness.dp.toPx().coerceAtLeast(0f), pillHeight.dp.toPx())
 }
@@ -265,30 +273,28 @@ private data class ReactionBalloonShape(val geometry: ReactionGeometry, val brid
     private var cachedOutline: Outline? = null
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
         cachedOutline?.takeIf { cachedDensity == density.density }?.let { return@with it }
-        fun Rect.pixels() = Rect(left.dp.toPx(), top.dp.toPx(), right.dp.toPx(), bottom.dp.toPx())
-        val pill = geometry.pill.pixels()
+        val pill = geometry.pill.reactionPixelBounds(density)
         val elements = ArrayList<Rect>(4)
-        if (pill.width > 0f && pill.height > 0f) elements.add(pill)
-        var path = Path().apply {
-            if (pill.width > 0f && pill.height > 0f) {
+        if (pill != null) elements.add(pill)
+        val path = Path().apply {
+            fillType = PathFillType.NonZero
+            if (pill != null) {
                 when (val outline = ReactionPillShape.createOutline(pill.size, layoutDirection, Density(1f))) {
                     is Outline.Generic -> addPath(outline.path, pill.topLeft)
-                    is Outline.Rounded -> addPath(Path().apply { addRoundRect(outline.roundRect) }, pill.topLeft)
-                    is Outline.Rectangle -> addRect(outline.rect.translate(pill.topLeft))
+                    is Outline.Rounded -> addPath(Path().apply { addRoundRect(outline.roundRect, Path.Direction.Clockwise) }, pill.topLeft)
+                    is Outline.Rectangle -> addRect(outline.rect.translate(pill.topLeft), Path.Direction.Clockwise)
                 }
             }
         }
         for ((center, radius) in listOf(geometry.emoji to geometry.emojiRadius, geometry.medium to geometry.mediumRadius, geometry.small to geometry.smallRadius)) {
-            if (radius <= 0f) continue
-            val bounds = Rect((center.x - radius).dp.toPx(), (center.y - radius).dp.toPx(), (center.x + radius).dp.toPx(), (center.y + radius).dp.toPx())
+            val bounds = reactionCircleBounds(center, radius, density) ?: continue
             elements.add(bounds)
-            val circle = Path().apply { addOval(bounds) }
-            path = Path.combine(PathOperation.Union, path, circle)
+            path.addOval(bounds, Path.Direction.Clockwise)
         }
         val smoothness = geometry.smoothness.dp.toPx().coerceAtLeast(0f)
         for (i in elements.indices) for (j in i + 1 until elements.size) {
             bridges.patch(elements[i], elements[j], smoothness)?.let {
-                path = Path.combine(PathOperation.Union, path, it)
+                path.addPath(it)
             }
         }
         Outline.Generic(path).also { cachedDensity = density.density; cachedOutline = it }
@@ -298,7 +304,7 @@ private data class ReactionBalloonShape(val geometry: ReactionGeometry, val brid
 /** Local zero-contour patches use the same normal-weighted CASDF union as navigation glass.
  * Only neighboring boundaries are sampled; the long pill and disconnected dots retain exact arcs.
  */
-private class ReactionBridgeBuilder {
+internal class ReactionBridgeBuilder {
     private var samples = FloatArray(0)
     private val first = FloatArray(3)
     private val second = FloatArray(3)
@@ -408,18 +414,31 @@ private class ReactionBridgeBuilder {
         return Path().apply {
             for (start in vertices.keys) {
                 if (start in visited) continue
-                val origin = vertices.getValue(start)
-                moveTo(origin.x, origin.y)
+                val contour = ArrayList<Offset>()
                 var previous = -1L
                 var current = start
+                var closed = false
                 while (visited.add(current)) {
+                    contour.add(vertices.getValue(current))
                     val next = neighbors[current]?.firstOrNull { it != previous } ?: break
-                    if (next == start) { close(); break }
-                    val point = vertices.getValue(next)
-                    lineTo(point.x, point.y)
+                    if (next == start) { closed = true; break }
                     previous = current
                     current = next
                 }
+                if (!closed || contour.size < 3) continue
+                var signedArea = 0.0
+                contour.forEachIndexed { index, point ->
+                    val nextPoint = contour[(index + 1) % contour.size]
+                    signedArea += point.x.toDouble() * nextPoint.y - nextPoint.x.toDouble() * point.y
+                }
+                if (abs(signedArea) < MinimumReactionExtentPx * MinimumReactionExtentPx) continue
+                val clockwise = if (signedArea < 0.0) contour.asReversed() else contour
+                moveTo(clockwise.first().x, clockwise.first().y)
+                for (index in 1 until clockwise.size) {
+                    val point = clockwise[index]
+                    lineTo(point.x, point.y)
+                }
+                close()
             }
         }
     }

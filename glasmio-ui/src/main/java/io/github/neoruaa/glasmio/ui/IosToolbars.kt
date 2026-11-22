@@ -104,8 +104,6 @@ fun <T> GlasmioScrollableTabRow(
                         Capsule(),
                     )
                     .clickable(
-                        interactionSource = null,
-                        indication = null,
                         role = Role.Tab,
                     ) { onSelected(value) }
                     .padding(horizontal = 15.dp, vertical = 7.dp),

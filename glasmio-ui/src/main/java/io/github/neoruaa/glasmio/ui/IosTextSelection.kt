@@ -219,7 +219,7 @@ fun GlasmioTextSelectionMenu(
                     if (index > 0) Box(Modifier.width(1.dp).height(18.dp).background(colors.content.copy(alpha = 0.18f)))
                     Box(
                         Modifier.height(44.dp).clip(ContinuousRoundedRectangle(20.dp))
-                            .clickable(enabled = expanded && action.enabled, interactionSource = null, indication = null, role = Role.Button, onClick = action.onClick)
+                            .clickable(enabled = expanded && action.enabled, role = Role.Button, onClick = action.onClick)
                             .padding(start = if (index > 0) 16.dp else 0.dp, end = if (additionalItems.isNotEmpty() || index < primaryActions.lastIndex) 16.dp else 0.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -231,7 +231,7 @@ fun GlasmioTextSelectionMenu(
                     Box(
                         Modifier.size(36.dp).clip(ContinuousRoundedRectangle(18.dp))
                             .background(if (colors.isDark) Color(0xFF373737) else Color(0xFFEDEDED))
-                            .clickable(enabled = expanded, interactionSource = null, indication = null, role = Role.Button) {
+                            .clickable(enabled = expanded, role = Role.Button) {
                                 editingHost?.menuOwnsFocus = true
                                 moreExpanded = true
                             },
@@ -379,7 +379,10 @@ fun GlasmioTextSelectionHost(
                     selectionBounds = presentation.selectionBounds,
                     primaryActions = presentation.primaryActions,
                     additionalItems = presentation.additionalItems,
-                    onDismiss = toolbar::hide,
+                    onDismiss = {
+                        val editor = editingHost.active?.takeIf { it.chromeVisible }
+                        if (editor != null) editor.dismissSelection() else toolbar.hide()
+                    },
                     labels = labels,
                     backdrop = backdrop,
                     onToolbarBoundsChanged = { toolbarBounds = it },

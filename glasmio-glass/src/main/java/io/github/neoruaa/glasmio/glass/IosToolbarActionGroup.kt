@@ -103,6 +103,7 @@ class GlasmioMenuAnchorState constructor() {
     private var triggerBounds by mutableStateOf<Rect?>(null)
     private var acquiredBounds by mutableStateOf<Rect?>(null)
     private var acquiredGroup: ToolbarActionGroup? = null
+    private var acquiredRun: List<ToolbarActionMember> = emptyList()
     private var standalonePortal: ToolbarMenuPortal? = null
     private var standaloneContentPortal: ToolbarMenuPortal? = null
     private var standaloneMaterial: NavigationGlassMaterial? = null
@@ -150,6 +151,8 @@ class GlasmioMenuAnchorState constructor() {
     internal val isStandaloneAnchor: Boolean get() = group == null
     internal val hasStandaloneForeground: Boolean get() = standalonePortal != null
     var isAcquired by mutableStateOf(false)
+        private set
+    var isSourceHidden by mutableStateOf(false)
         private set
 
     /** Window coordinates, shared by the trigger and the popup position provider. */
@@ -248,13 +251,14 @@ class GlasmioMenuAnchorState constructor() {
         if (standaloneContentPortal?.layer === layer) standaloneContentPortal = null
     }
 
-    fun acquire(): Rect? {
+    fun acquire(hideSource: Boolean = true): Rect? {
         if (isAcquired) return acquiredBounds
         val source = triggerBounds?.takeUnless { it.isEmpty } ?: return null
         val sourceGroup = group
         val run = sourceGroup?.menuSourceRun(source).orEmpty()
         acquiredBounds = if (run.isEmpty()) source else sourceGroup!!.visualBoundsInWindow(run)
         acquiredGroup = sourceGroup.takeIf { run.isNotEmpty() }
+        acquiredRun = run
         sourceHasGlassBackground = acquiredGroup != null || standalonePortal != null
         sourceMaterial = standaloneMaterial.takeIf { acquiredGroup == null && standalonePortal != null }
         sourceFrostRadius = standaloneFrostRadius.takeIf { acquiredGroup == null && standalonePortal != null }
@@ -288,13 +292,25 @@ class GlasmioMenuAnchorState constructor() {
         portal = acquiredGroup?.foregroundPortal(run) ?:
             (standalonePortal ?: standaloneContentPortal).takeIf { sourceGroup == null }
         isAcquired = true
-        acquiredGroup?.hideMenuSource(this, run)
+        if (hideSource) this.hideSource()
         return acquiredBounds
     }
 
-    fun release() {
+    fun hideSource() {
+        if (!isAcquired) return
+        isSourceHidden = true
+        acquiredGroup?.hideMenuSource(this, acquiredRun)
+    }
+
+    fun showSource() {
         acquiredGroup?.restoreMenuSource(this)
+        isSourceHidden = false
+    }
+
+    fun release() {
+        showSource()
         acquiredGroup = null
+        acquiredRun = emptyList()
         portal = null
         sourceHasGlassBackground = false
         sourceMaterial = null
@@ -331,7 +347,7 @@ fun Modifier.glasmioMenuAnchor(state: GlasmioMenuAnchorState): Modifier {
         .modifierLocalProvider(ModifierLocalMenuAnchor) { state }
         .graphicsLayer {
             // The live anchor is hidden only after its foreground has a portal owner.
-            alpha = if (state.isAcquired && !state.isGroupedSource && state.portal != null) 0f else 1f
+            alpha = if (state.isSourceHidden && !state.isGroupedSource && state.portal != null) 0f else 1f
         }
         .drawWithContent {
             if (!state.isStandaloneAnchor || state.hasStandaloneForeground) {

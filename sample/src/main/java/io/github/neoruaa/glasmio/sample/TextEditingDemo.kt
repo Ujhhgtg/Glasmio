@@ -30,6 +30,7 @@ import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioAlertFieldGroup
 import io.github.neoruaa.glasmio.ui.GlasmioAlertTextField
@@ -107,7 +108,7 @@ internal fun textEditingDemoActions(value: MutableState<TextFieldValue>, backdro
             title = "Add Link",
             backdrop = backdrop,
             buttons = listOf(
-                GlasmioAlertButtonSpec("Cancel", { linkDialogVisible = false }),
+                GlasmioAlertButtonSpec("Cancel", { linkDialogVisible = false }, GlasmioAlertButtonRole.Cancel),
                 GlasmioAlertButtonSpec("Done", {
                     val current = value.value
                     val target = linkSelection.min.coerceIn(0, current.text.length)..linkSelection.max.coerceIn(0, current.text.length)

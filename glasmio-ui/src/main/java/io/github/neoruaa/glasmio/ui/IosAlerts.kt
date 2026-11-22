@@ -63,6 +63,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.DialogProperties
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.shadow.Shadow
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
@@ -125,7 +126,7 @@ fun GlasmioAlertDialog(
             }
             IosAlertMotion.animate(true, scale, opacity, dimming)
         } else if (presented) {
-            IosAlertMotion.animate(false, scale, opacity, dimming)
+            IosAlertMotion.animate(false, scale, opacity, dimming) { presented = false }
             presented = false
         }
     }
@@ -260,6 +261,7 @@ fun GlasmioAlertSurface(
     val colors = materialContext.colors
     val appearance = LocalGlassAppearance.current
     val innerShadows = rememberNavigationInnerShadows(true)
+    val materialBackdrop = rememberLayerBackdrop()
     val light = !materialContext.isDark
     val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
     SideEffect {
@@ -300,6 +302,7 @@ fun GlasmioAlertSurface(
                     blurRadius = NavigationGlassMaterial.RegularMedium.frostRadius,
                     appearance = appearance,
                     material = NavigationGlassMaterial.RegularMedium,
+                    exportedBackdrop = materialBackdrop,
                     pressProgressState = pressProgress,
 
                     layerBlock = alertLayerBlock,
@@ -309,26 +312,28 @@ fun GlasmioAlertSurface(
                 .padding(14.dp),
         ) {
             ProvideGlassMaterialContext(materialContext) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (titleContent != null) {
-                        ProvideTextStyle(IosTypography.headline.copy(color = colors.content), titleContent)
-                    } else {
-                        Text(title, style = IosTypography.headline, color = colors.content)
+                CompositionLocalProvider(LocalGlassBackdrop provides materialBackdrop) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (titleContent != null) {
+                            ProvideTextStyle(IosTypography.headline.copy(color = colors.content), titleContent)
+                        } else {
+                            Text(title, style = IosTypography.headline, color = colors.content)
+                        }
+                        message?.let {
+                            Text(
+                                it,
+                                style = IosTypography.body,
+                                color = colors.content,
+                            )
+                        }
                     }
-                    message?.let {
-                        Text(
-                            it,
-                            style = IosTypography.body,
-                            color = colors.content,
-                        )
-                    }
+                    content()
                 }
-                content()
             }
         }
     }
@@ -343,45 +348,48 @@ fun GlasmioAlertButton(
     role: GlasmioAlertButtonRole = GlasmioAlertButtonRole.Default,
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit = {
-        Text(
-            text,
-            style = IosTypography.headline,
-            color = when (role) {
-                GlasmioAlertButtonRole.Default -> Color.White
-                GlasmioAlertButtonRole.Cancel -> LocalGlassColors.current.content
-                GlasmioAlertButtonRole.Destructive -> LocalGlassColors.current.destructive
-            },
-        )
+        Text(text, style = IosTypography.headline)
     },
 ) {
     val colors = LocalGlassColors.current
-    val baseFill = when (role) {
-        GlasmioAlertButtonRole.Default -> Color(0xFF0088FF)
-        GlasmioAlertButtonRole.Cancel,
-        GlasmioAlertButtonRole.Destructive -> if (colors.isDark) {
-            Color(0x52787880)
-        } else {
-            Color(0x28787880)
+    if (role == GlasmioAlertButtonRole.Default) {
+        GlasmioButton(
+            onClick = onClick,
+            modifier = modifier.height(48.dp),
+            emphasis = GlassEmphasis.Prominent,
+            enabled = enabled,
+            content = content,
+        )
+    } else {
+        val baseFill = if (colors.isDark) Color(0x52787880) else Color(0x28787880)
+        val fill = baseFill.copy(alpha = baseFill.alpha * if (enabled) 1f else 0.45f)
+        val indication = remember(colors.isDark) {
+            GlasmioIndication(
+                color = if (colors.isDark) Color.Black else Color.White,
+                pressedAlpha = if (colors.isDark) 0.16f else 0.30f,
+                animated = true,
+            )
+        }
+        val foreground = if (role == GlasmioAlertButtonRole.Destructive) colors.destructive else colors.content
+        CompositionLocalProvider(LocalContentColor provides foreground.copy(alpha = if (enabled) 1f else 0.45f)) {
+            Row(
+                modifier
+                    .height(48.dp)
+                    .clip(Capsule())
+                    .background(fill)
+                    .clickable(
+                        interactionSource = null,
+                        indication = indication,
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClick = onClick,
+                    ),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+                content = content,
+            )
         }
     }
-    val fill = baseFill.copy(alpha = baseFill.alpha * if (enabled) 1f else 0.45f)
-
-    Row(
-        modifier
-            .height(48.dp)
-            .clip(Capsule())
-            .background(fill)
-            .clickable(
-                enabled = enabled,
-                interactionSource = null,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            ),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-        content = content,
-    )
 }
 
 /** The grouped field backing used by form alerts in the referenced Figma component. */

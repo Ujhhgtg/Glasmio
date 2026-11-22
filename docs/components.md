@@ -178,6 +178,9 @@ completed adjustment. A cancelled drag restores the confirmed preview without fi
 `deferSelection = true`, the renderer owns the local draft during a gesture and returns to the
 external value after release. Values such as `0.4f` remain continuous in both geometry and progress
 accessibility. `labels`, `showLabels`, and `captionOverride` provide captions.
+Dragging a thumb preserves the point where the finger grabbed it. Movement maps to the distance
+between the thumb's endpoint centers; taps on the remaining track move to the requested position.
+Horizontal dragging uses Foundation's platform touch slop, so small movements remain taps.
 
 For a device capability that supports only three positions, opt in with `discrete = true`, or
 `adaptiveDiscrete = true` on the grouped overload. Interaction selects `0f` below `.31f`, `1f`
@@ -210,13 +213,19 @@ GlasmioSegmentedControl(
 Expansion, hidden-item layout, value motion, and drag scale use the recovered native spring
 response/damping pairs. The adaptive thumb uses the existing Clear material, a separate white
 resting fill, and one sharp foreground glyph. Its recording source contains the track and
-stationary content. Ordinary modes retain a separate semantic-background matched pill. Interactive motion
+stationary detent marks. One selected pill moves between ordinary and adaptive modes, changing
+its fill as the adaptive cell expands. Each mode retains one foreground glyph composition;
+the adaptive glyph moves with the thumb and returns to its cell center when collapsed. Interactive motion
 preserves velocity with the native response and damping; SwiftUI's nonzero transaction blend
 duration is not emulated.
+The interaction inspection and comparison with Miuix are recorded in
+[local gesture evidence](../.local-research/interaction-regressions/gestures-controls.md).
 
 ## Text editing
 
 Wrap each window's content in `GlasmioTextSelectionHost` to use the compact Edit Menu and its expanded actions panel. The host forwards Foundation's actual clipboard and selection callbacks. `additionalItems` accepts application-owned editing actions and cascading submenus. `GlasmioAlertDialog` installs its own window-local host when the activity uses one.
+After the IME handles Back, dismissing a selection also closes its editing menu in the same
+operation. Collapsing the selection through Foundation or a caller-owned value closes the menu too.
 
 ```kotlin
 @Composable

@@ -99,3 +99,44 @@ The page host observes child movement consumption before claiming a pan. A
 consumed cancellation release, multiple pointers, a long press, wrong-direction
 or vertical intent, and a changed navigation entry cancel that sequence. Normal
 release includes the final pointer sample before evaluating completion.
+
+## Programmatic interruption
+
+Back during an entering page retains the existing A-to-B transition and seeks
+its physical position back to zero before completing at A. A normal transition
+retarget would continue the old push's initial-value animation while building
+the pop. The reversal instead uses the existing interrupted-push settling path
+with zero release velocity. Its header frame remains A-to-B/Push with a
+`Canceling` phase, so the source owns interaction and the shared clock continues
+to describe the same physical track in reverse. Other retargets check both the
+current and target scenes before considering a transition finished.
+`NavigationClockTest.headerAndSystemBackReverseAnEnteringPage` covers the header
+action, ordinary system Back, and an immediately committed system gesture during
+entry, including same-clock position continuity and completion of all three.
+
+The sample keeps its bottom navigation composed when the Search route first
+becomes active, including the frame where search progress is still zero. Its
+opacity and scale follow the shared search clock. The compact-navigation demo
+uses the same `.0001` normalized spring threshold as the scroll driver. With
+the old `.01` default, a 320-to-48 dp morph stopped with a 2.66 dp width error;
+the tighter threshold reduces that endpoint correction to 0.027 dp. The
+[Compose spring probe](../.local-research/navigation-20261115/SpringEndpointProbe.java)
+and [numeric results](../.local-research/navigation-20261115/spring-endpoints.txt)
+record this adapter precision check; they are not device frame measurements.
+
+The compact surface also bounds its material geometry to the same progress as
+its measured capsule, selected content, and hit surface. Extrapolating raw
+normalized spring progress beyond one magnifies a 1.5% overtravel into a
+43.9-by-47.8 dp ellipse instead of the intended 48 dp circle; negative overtravel
+extends the expanded bar's trailing edge. The driver keeps its spring timing,
+while the shape and adjacent search control remain inside their endpoints.
+[Follow-up evidence](../.local-research/followup-20261115/navigation/README.md)
+contains the geometry probe and real-interaction frame tests.
+
+Quickly returning to a previously selected tab can produce less additional
+movement because the lens retains its native minimum 220 ms lifted lifetime.
+`NavigationFeedbackFrameTest` checks that a second real press retains a visibly
+lifted lens instead of requiring a redundant second enlargement. Sample header
+entries initialize their scroll state as uncollapsed, matching the initial large
+title until the body publishes its own scroll owner; a missing scroll owner in
+the generic scaffold continues to mean an always-visible compact title.

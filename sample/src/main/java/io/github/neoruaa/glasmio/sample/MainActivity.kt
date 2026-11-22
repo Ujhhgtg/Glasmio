@@ -163,23 +163,23 @@ class MainActivity : ComponentActivity() {
         val initialPreferences = DemoPreferences.load(this,
             (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
         appDarkAppearance = initialPreferences.dark
-        io.github.neoruaa.glasmio.glass.render.configureGlassDynamicRange(window, initialPreferences.hdrOutput)
+        io.github.neoruaa.glasmio.glass.render.configureGlassDynamicRange(window, initialPreferences.hdrEffects)
         val systemBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { resources ->
             appDarkAppearance ?: ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
         }
         enableEdgeToEdge(statusBarStyle = systemBarStyle, navigationBarStyle = systemBarStyle)
+        window.isStatusBarContrastEnforced = false
         setContent {
             // Persistent host settings take precedence over an old saved-instance snapshot.
             var preferences by remember { mutableStateOf(initialPreferences) }
             fun updatePreferences(next: DemoPreferences) {
                 if (next == preferences) return
-                val outputChanged = next.hdrOutput != preferences.hdrOutput
+                val outputChanged = next.hdrEffects != preferences.hdrEffects
                 next.save(applicationContext)
                 preferences = next
                 if (outputChanged) recreate()
             }
             val dark = preferences.dark
-            val reduceTransparency = preferences.reduceTransparency
             val rtl = preferences.rtl
             val context = LocalContext.current.applicationContext
             val fontResolver = LocalFontFamilyResolver.current
@@ -213,7 +213,6 @@ class MainActivity : ComponentActivity() {
                     GlasmioTheme(
                         isDark = dark,
                         typography = loadedAssets.typography,
-                        appearance = GlassAppearance(reduceTransparency = reduceTransparency),
                     ) {
                         CompositionLocalProvider(
                             LocalSampleAssets provides loadedAssets,
@@ -222,7 +221,6 @@ class MainActivity : ComponentActivity() {
                             Box(Modifier.fillMaxSize()) {
                                 SampleNavigation(
                                     dark, { updatePreferences(preferences.copy(dark = it)) },
-                                    reduceTransparency, { updatePreferences(preferences.copy(reduceTransparency = it)) },
                                     rtl, { updatePreferences(preferences.copy(rtl = it)) },
                                     preferences.hdrEffects, { updatePreferences(preferences.copy(hdrEffects = it)) },
                                     preferences.fpsCounter, { updatePreferences(preferences.copy(fpsCounter = it)) },
@@ -321,8 +319,6 @@ private fun sampleTypography(baseFont: NativeFont, italicFont: NativeFont?): Typ
 private fun SampleNavigation(
     dark: Boolean,
     onDark: (Boolean) -> Unit,
-    reduceTransparency: Boolean,
-    onReduceTransparency: (Boolean) -> Unit,
     rtl: Boolean,
     onRtl: (Boolean) -> Unit,
     hdrEffects: Boolean,
@@ -355,8 +351,6 @@ private fun SampleNavigation(
     val compactProgress = navigationScrollState.compactProgress
     val currentDark by rememberUpdatedState(dark)
     val currentOnDark by rememberUpdatedState(onDark)
-    val currentReduceTransparency by rememberUpdatedState(reduceTransparency)
-    val currentOnReduceTransparency by rememberUpdatedState(onReduceTransparency)
     val currentRtl by rememberUpdatedState(rtl)
     val currentOnRtl by rememberUpdatedState(onRtl)
     val currentHdrEffects by rememberUpdatedState(hdrEffects)
@@ -398,7 +392,7 @@ private fun SampleNavigation(
         val frame = headerMotion.frame.value
         headerEntries.keys.retainAll(backStack.toSet() + setOf(frame.fromEntryKey, frame.toEntryKey))
     }
-    val bottomBackdrop = rememberSharedGlassBackdrop(navigationBackdrop, navigationBackdrop)
+    val bottomBackdrop = rememberSharedGlassBackdrop(navigationBackdrop, navigationBackdrop, opaqueSource = true)
     val adaptiveNavigation = rememberGlasmioAdaptiveNavigationState()
     val navigationLayout = glasmioNavigationLayout()
     val topTabs = navigationLayout == GlasmioNavigationLayout.TopTabs
@@ -505,7 +499,7 @@ private fun SampleNavigation(
                                         val pageBackdrop = rememberLayerBackdrop()
                                         CompositionLocalProvider(LocalBlurBackdrop provides pageBackdrop) {
                                             Box(Modifier.fillMaxSize()) {
-                                                Box(Modifier.fillMaxSize().glassBackdropSource(pageBackdrop).trackBackdropPosition(pageBackdrop)) {
+                                                Box(Modifier.fillMaxSize().glassBackdropSource(pageBackdrop, reuseContent = true).trackBackdropPosition(pageBackdrop)) {
                                                     if (route == "Adaptive Glass") {
                                                         AdaptiveGlassDemo(bottomPadding)
                                                     } else if (route == "Lists") {
@@ -538,8 +532,7 @@ private fun SampleNavigation(
                                                                 "Controls" -> ControlsDemo(layout)
                                                                 "Navigation" -> NavigationDemo(layout)
                                                                 "SettingsTab" -> DemoSettings(
-                                                                    layout, currentDark, currentOnDark, currentReduceTransparency,
-                                                                    currentOnReduceTransparency, currentRtl, currentOnRtl,
+                                                                    layout, currentDark, currentOnDark, currentRtl, currentOnRtl,
                                                                     currentDetachTrailingItem, currentOnDetachTrailingItem,
                                                                     currentHdrEffects, currentOnHdrEffects,
                                                                     currentFpsCounter, currentOnFpsCounter,
@@ -587,7 +580,7 @@ private fun SampleNavigation(
                 }
                 val activeRoute = currentRoute.value
                 val searchMorph = searchTransition.progressState.value.coerceIn(0f, 1f)
-                if (!topTabs && activeRoute != null && (activeRoute in topLevelRoutes || searchMorph > 0f)) {
+                if (!topTabs && activeRoute != null && (activeRoute in topLevelRoutes || activeRoute == "Search" || searchMorph > 0f)) {
                     GlasmioBackdropProvider(bottomBackdrop) {
                         SampleBottomBar(
                             selected = activeRoute,
@@ -595,7 +588,7 @@ private fun SampleNavigation(
                             onSearch = { navigate("Search") },
                             detachTrailingItem = detachTrailingItem,
                             onItemBoundsChanged = { key, bounds -> if (key == "Search") searchSourceBounds = bounds },
-                            modifier = Modifier.align(Alignment.BottomCenter)
+                            modifier = Modifier.align(Alignment.BottomCenter).testTag("sample-bottom-bar")
                                 .graphicsLayer {
                                     alpha = 1f - searchMorph
                                     val scale = 1f - 0.08f * searchMorph
@@ -728,6 +721,7 @@ private fun SamplePinnedPage(
         backgroundColor = backgroundColor,
         topBarBlurProgress = edgeProgress,
         background = if (wallpaper) ({ SampleBackdrop(true) }) else null,
+        reuseBackdropContent = true,
     ) { padding ->
         content(SamplePageLayout(title, padding, state, collapseProgress))
     }
@@ -1262,7 +1256,7 @@ private fun NavigationDemo(layout: SamplePageLayout) {
     var compact by rememberSaveable { mutableStateOf(false) }
     val compactProgress = animateFloatAsState(
         targetValue = if (compact) 1f else 0f,
-        animationSpec = spring(dampingRatio = .8f, stiffness = 438.64908f),
+        animationSpec = spring(dampingRatio = .8f, stiffness = 438.64908f, visibilityThreshold = .0001f),
         label = "Navigation compact progress",
     )
     var style by rememberSaveable { mutableIntStateOf(0) }
@@ -1506,8 +1500,6 @@ private fun DemoSettings(
     layout: SamplePageLayout,
     dark: Boolean,
     onDark: (Boolean) -> Unit,
-    reduceTransparency: Boolean,
-    onReduceTransparency: (Boolean) -> Unit,
     rtl: Boolean,
     onRtl: (Boolean) -> Unit,
     detachTrailingItem: Boolean,
@@ -1525,11 +1517,10 @@ private fun DemoSettings(
                 Section("Appearance") {
                     GlasmioGroupedList {
                         GlasmioSwitchPreference(title = { Text("Dark Appearance") }, checked = dark, onCheckedChange = onDark, showTopSeparator = false)
-                        GlasmioSwitchPreference(title = { Text("Reduce Transparency") }, checked = reduceTransparency, onCheckedChange = onReduceTransparency, showTopSeparator = true)
                         GlasmioSwitchPreference(
                             modifier = Modifier.testTag("settings-hdr-effects"),
                             title = { Text("HDR Effects") }, checked = hdrEffects, onCheckedChange = onHdrEffects,
-                            isEnabled = !reduceTransparency, showTopSeparator = true,
+                            showTopSeparator = true,
                         )
                     }
                 }

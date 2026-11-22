@@ -33,11 +33,22 @@ and completes at the exact target. It does not reinterpret 404 ms as the respons
 of a different spring or wait for Compose's independent settling threshold.
 
 The panel and dimming view animate separately. `GlasmioAlertDialog(visible = …)`
-keeps the window, cross-window backdrop and editing host alive until dismissal
-finishes. Changing `visible` during an animation cancels removal and continues
-from the current presentation values. Android's animation duration scale is
+keeps the window, cross-window backdrop and editing host alive until the panel's
+opacity rounds to at most one 8-bit level. The cutoff is strictly below 1.5/255;
+the boundary itself rounds to two levels and remains visible. This is about 318 ms
+into a fully opaque dismissal; the
+invisible native state tail can continue without retaining a touch-blocking window.
+The opacity animation checks this in its own frame callback, so cleanup does not
+wait for a second snapshot observer or a coroutine join. An already invisible
+presentation releases immediately. Changing `visible` during a visible animation
+cancels removal and continues from the current presentation values. Android's animation duration scale is
 respected by Compose. Removing the composable itself still removes its window,
 so callers should drive `visible` rather than conditional composition.
+
+`ModalFeedbackTest` covers the actual Save press's parent deformation and child
+glass lift, both theme directions of Cancel's gradual press/release indication,
+and window-manager touch delivery after dismissal and rapid reopening. Local
+verification notes are retained in `.local-research/followup-20261115/modals/`.
 
 The shared-cache selector and relative method-list decoding follows Apple's
 [ObjC visitor](https://github.com/apple-oss-distributions/dyld/blob/main/common/ObjCVisitor.h)

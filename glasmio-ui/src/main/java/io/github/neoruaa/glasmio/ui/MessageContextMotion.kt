@@ -1,17 +1,21 @@
 package io.github.neoruaa.glasmio.ui
 
+import androidx.compose.animation.core.spring
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.PI
+import kotlin.math.ceil
 
 /** Physical timing from ChatKit's TapbackPickerBalloonView and accessory in iOS 27. */
 internal object MessageContextMotion {
     const val PickerHeight = 64.24f
     const val TailExtent = 50f
-    const val ExitRetentionMillis = 900L
     const val EnterDurationMillis = 1250L
+    val EnterSpring = spring<Float>(dampingRatio = 0.8f, stiffness = 385.5314f, visibilityThreshold = 0.0001f)
 
     enum class Channel {
         Pill, StageSize, StageY, StageX, TailSize, EmojiSize, EmojiX, EmojiY, EmojiAlpha,
@@ -65,6 +69,10 @@ internal object MessageContextMotion {
         Channel.Content to Spring(1.0, 550.915, 35.6725, delay = .14),
     )
     private val exit = Spring(2.0, 300.0, 39.0)
+    private const val EmojiExitDelaySeconds = .0925
+    private val exitFrequency = sqrt(300.0 / 2.0 - 9.75 * 9.75)
+    private val exitFirstCrossingSeconds = (PI - atan2(exitFrequency, 9.75)) / exitFrequency
+    val ExitDurationMillis = ceil((exitFirstCrossingSeconds + EmojiExitDelaySeconds) * 1000.0).toLong()
 
     /** UIKit supplies normalized initial velocity to independent point-space spring channels. */
     fun value(channel: Channel, elapsedNanos: Long, entering: Boolean): Float {
@@ -74,10 +82,11 @@ internal object MessageContextMotion {
         } else {
             val delay = when (channel) {
                 Channel.EmojiX -> .015
-                Channel.EmojiY -> .0925
+                Channel.EmojiY -> EmojiExitDelaySeconds
                 else -> 0.0
             }
-            if (elapsedNanos >= ExitRetentionMillis * 1_000_000) 0f else 1f - exit.value(seconds - delay)
+            if (seconds - delay >= exitFirstCrossingSeconds) 0f
+            else (1f - exit.value(seconds - delay)).coerceIn(0f, 1f)
         }
     }
 }

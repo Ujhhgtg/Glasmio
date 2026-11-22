@@ -411,6 +411,14 @@ fun <T : Any> GlasmioNavDisplay(
     if (!inPredictiveBack && !predictivePresentation && transition.totalDurationNanos > 0L) {
         entryClock.durationNanos = transition.totalDurationNanos
     }
+    if (!inPredictiveBack && !predictivePresentation && isPop &&
+        transition.currentState == scene && transition.targetState != scene &&
+        motion.resolveOperation(transition.currentState.entries.last().contentKey,
+            transition.targetState.entries.last().contentKey, false) == GlasmioNavigationOperation.Push) {
+        interruptedPushPresentation = true
+        predictivePresentation = true
+        localPredictive = false
+    }
     if (inPredictiveBack) {
         if (!predictivePresentation) interruptedPushPresentation = transition.currentState == previousScene
         predictivePresentation = true
@@ -502,13 +510,17 @@ fun <T : Any> GlasmioNavDisplay(
             val key = scene.entries.last().contentKey
             val gestureFrame = motion.frame.value
             val resolvesGesture = key == gestureFrame.fromEntryKey || key == gestureFrame.toEntryKey
+            val reversesEnteringPush = predictivePresentation && interruptedPushPresentation &&
+                gestureFrame.operation == GlasmioNavigationOperation.Push && transitionState.currentState == scene
             if (predictivePresentation && !resolvesGesture) {
                 // A new push owns the presentation immediately. It must not finish the old
                 // swipe's cancellation and then snap directly to the unrelated destination.
                 predictivePresentation = false
                 interruptedPushPresentation = false
             }
-            if (motion.frame.value.phase == GlasmioNavigationPhase.Tracking && resolvesGesture) {
+            if (reversesEnteringPush) {
+                motion.phase(GlasmioNavigationPhase.Canceling)
+            } else if (motion.frame.value.phase == GlasmioNavigationPhase.Tracking && resolvesGesture) {
                 motion.phase(if (motion.frame.value.toEntryKey == key) GlasmioNavigationPhase.Settling else GlasmioNavigationPhase.Canceling)
             } else if (motion.frame.value.toEntryKey != key || motion.frame.value.phase == GlasmioNavigationPhase.Tracking) {
                 motion.beginNavigation(motion.interactionKey, key, isPop)
@@ -517,7 +529,11 @@ fun <T : Any> GlasmioNavDisplay(
                 // Keep the tracking transform linear until the release spring settles. Switching
                 // back to the noninteractive easing here would move the page at finger lift.
                 val finalFraction = if (transitionState.targetState == scene) 1f else 0f
-                val velocity = if (localPredictive) swipe.releaseVelocity else motion.frame.value.gestureVelocity
+                val velocity = when {
+                    reversesEnteringPush -> 0f
+                    localPredictive -> swipe.releaseVelocity
+                    else -> motion.frame.value.gestureVelocity
+                }
                 val releaseVelocity = if (interruptedPushPresentation) -velocity else velocity
                 val startPosition = if (interruptedPushPresentation)
                     iosNavigationPosition(transitionState.fraction, entryClock.durationNanos) else transitionState.fraction
@@ -536,7 +552,7 @@ fun <T : Any> GlasmioNavDisplay(
                     seek.cancel()
                 }
                 transitionState.snapTo(scene)
-            } else if (transitionState.currentState != scene) {
+            } else if (transitionState.currentState != scene || transitionState.targetState != scene) {
                 transitionState.animateTo(scene)
             }
             if (transitionState.currentState == scene && transitionState.targetState == scene) {
