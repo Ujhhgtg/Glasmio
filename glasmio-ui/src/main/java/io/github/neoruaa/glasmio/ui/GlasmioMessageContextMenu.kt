@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import io.github.neoruaa.glasmio.core.glasmioSafeDrawing
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.glass.render.Backdrop
@@ -72,10 +73,10 @@ fun GlasmioMessageContextMenu(
     var sourceHidden by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val progress = remember { Animatable(0f) }
-    val topInset = WindowInsets.safeDrawing.getTop(density)
-    val bottomInset = maxOf(WindowInsets.safeDrawing.getBottom(density), WindowInsets.ime.getBottom(density))
-    val leftInset = WindowInsets.safeDrawing.getLeft(density, LocalLayoutDirection.current)
-    val rightInset = WindowInsets.safeDrawing.getRight(density, LocalLayoutDirection.current)
+    val topInset = WindowInsets.glasmioSafeDrawing.getTop(density)
+    val bottomInset = maxOf(WindowInsets.glasmioSafeDrawing.getBottom(density), WindowInsets.ime.getBottom(density))
+    val leftInset = WindowInsets.glasmioSafeDrawing.getLeft(density, LocalLayoutDirection.current)
+    val rightInset = WindowInsets.glasmioSafeDrawing.getRight(density, LocalLayoutDirection.current)
     val close: (() -> Unit) -> Unit = { action -> pendingAction = action; currentExpandedChange(false) }
     BackHandler(enabled = expanded || alive) {
         if (expanded) currentExpandedChange(false)
@@ -149,6 +150,9 @@ fun GlasmioMessageContextMenu(
             placeMessageContext(captured.bounds, viewport, retainedActions, retainedReactions.isNotEmpty(), tailOnRight, px, pickerScale)
         }
         val popupBackdrop = rememberCrossWindowBackdrop(backdrop)
+        val menuBackdropHost = rememberMenuBackdropHost {
+            expanded && !progress.isRunning && progress.value == 1f
+        }
         var popupOrigin by remember { mutableStateOf<Offset?>(null) }
         val positionProvider = remember { object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
@@ -212,7 +216,10 @@ fun GlasmioMessageContextMenu(
                             scaleX = 0.2f + 0.8f * progress.value
                             scaleY = scaleX
                         }) {
-                        CompositionLocalProvider(LocalIosPopupMenuInteractive provides expanded) {
+                        CompositionLocalProvider(
+                            LocalIosPopupMenuInteractive provides expanded,
+                            LocalMenuBackdropHost provides menuBackdropHost,
+                        ) {
                             GlasmioContextMenu(
                                 visible = true,
                                 modifier = Modifier.offset(margin, margin),
