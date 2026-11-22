@@ -517,7 +517,7 @@ private fun FloatingNavigationControl(
             style = GlassSurfaceStyle.Navigation,
             nativeNavigationFlex = true,
             modifier = Modifier.layout { measurable, constraints ->
-                val side = NavigationBarSurfaceHeight - (NavigationBarSurfaceHeight - compactSize) * compactProgress.value.coerceIn(0f, 1f)
+                val side = NavigationBarSurfaceHeight - (NavigationBarSurfaceHeight - compactSize) * compactProgress.value
                 val pixels = if (side.isSpecified) side.roundToPx().coerceAtLeast(0) else Constraints.Infinity
                 val childConstraints = if (pixels == Constraints.Infinity) constraints else Constraints.fixed(
                     constraints.constrainWidth(pixels), constraints.constrainHeight(pixels),

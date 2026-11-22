@@ -41,6 +41,7 @@ import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
+import io.github.neoruaa.glasmio.ui.NavigationBarSurfaceHeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -66,7 +67,7 @@ class NavigationFeedbackFrameTest {
         GlasmioTabItem("search", "Search", SfSymbol.Search),
     )
 
-    @Test fun compactToggleKeepsTheCapsuleInsideBothGeometryEndpoints() {
+    @Test fun compactTogglePreservesSpringOvertravelAndSettlesAtBothEndpoints() {
         val compact = mutableStateOf(false)
         var progress: State<Float>? = null
         rule.setContent {
@@ -86,6 +87,9 @@ class NavigationFeedbackFrameTest {
         rule.waitForIdle()
         val home = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasContentDescription("Home")
         val expanded = rule.onNode(home).fetchSemanticsNode().boundsInRoot
+        val expandedWidth = with(rule.density) { 320.dp.toPx() }
+        val expandedHeight = with(rule.density) { NavigationBarSurfaceHeight.toPx() }
+        val compactSide = with(rule.density) { 48.dp.toPx() }
         rule.mainClock.autoAdvance = false
         try {
             for (target in listOf(true, false)) {
@@ -98,16 +102,28 @@ class NavigationFeedbackFrameTest {
                     if (target && value > 1f) {
                         if (!sawOvershoot) saveNavigationFrame(rule.onNodeWithTag("compact-frame-bar").captureToImage(), "compact-overshoot")
                         sawOvershoot = true
-                        assertEquals("A compact spring cannot flatten the circular surface: frame=$frame p=$value bounds=$bounds",
-                            bounds.height, bounds.width, 1f)
+                        assertEquals("The compact surface must follow the spring's width: frame=$frame p=$value bounds=$bounds",
+                            expandedWidth + (compactSide - expandedWidth) * value, bounds.width, 1f)
+                        assertEquals("The compact surface must follow the spring's height: frame=$frame p=$value bounds=$bounds",
+                            expandedHeight + (compactSide - expandedHeight) * value, bounds.height, 1f)
                     }
                     if (!target && value < 0f) {
                         if (!sawOvershoot) saveNavigationFrame(rule.onNodeWithTag("compact-frame-bar").captureToImage(), "expanded-overshoot")
                         sawOvershoot = true
-                        assertBoundsEqual(expanded, bounds, "Expanded overtravel at frame=$frame p=$value")
+                        val widthScale = (expandedWidth + (compactSide - expandedWidth) * value) / expandedWidth
+                        assertEquals("The expanded surface must retain its outward spring motion: frame=$frame p=$value",
+                            expanded.width * widthScale, bounds.width, 1f)
                     }
                 }
                 assertTrue("The real toggle must exercise the spring's overtravel", sawOvershoot)
+                assertEquals(if (target) 1f else 0f, requireNotNull(progress).value, .0001f)
+                val settled = rule.onNode(home).fetchSemanticsNode().boundsInRoot
+                if (target) {
+                    assertEquals(compactSide, settled.width, 1f)
+                    assertEquals(compactSide, settled.height, 1f)
+                } else {
+                    assertBoundsEqual(expanded, settled, "The expanded surface must return to its resting bounds")
+                }
             }
         } finally {
             rule.mainClock.autoAdvance = true

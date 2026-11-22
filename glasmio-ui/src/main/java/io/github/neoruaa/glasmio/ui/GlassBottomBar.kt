@@ -337,15 +337,16 @@ fun <T> GlasmioNavigationBar(
         val compactInsetPx = with(density) { (NavigationBarSurfaceHeight - compactSize).toPx() / 2f }
         val expandedHeightPx = with(density) { NavigationBarSurfaceHeight.toPx() }
         val surfaceGeometry = remember(
-            compactState, fullWidthPx, compactWidthPx, expandedHeightPx, compactInsetPx, density, compactSize,
+            compactProgress, fullWidthPx, compactWidthPx, expandedHeightPx, compactInsetPx, density, compactSize,
         ) {
             derivedStateOf {
-                val progress = compactState.value
+                val progress = compactProgress.value
+                val layoutProgress = progress.coerceIn(0f, 1f)
                 NavigationSurfaceGeometry(
                     layoutSize = Size(
-                        lerp(fullWidthPx, compactWidthPx, progress),
+                        lerp(fullWidthPx, compactWidthPx, layoutProgress),
                         with(density) {
-                            androidx.compose.ui.unit.lerp(NavigationBarSurfaceHeight, compactSize, progress).toPx()
+                            androidx.compose.ui.unit.lerp(NavigationBarSurfaceHeight, compactSize, layoutProgress).toPx()
                         },
                     ),
                     visualSize = Size(
@@ -788,7 +789,7 @@ fun <T> GlasmioNavigationBar(
                         indicatorLeft + indicatorWidth / 2f, currentWidth / 2f, indicatorPanelScale.value,
                     )
                 }
-                translationX += compactInsetPx * compactState.value * if (isLtr) 1f else -1f
+                translationX += compactInsetPx * compactProgress.value * if (isLtr) 1f else -1f
             }
         }
         val indicatorBackdropLayerBlock: GraphicsLayerScope.() -> Unit = remember(

@@ -124,12 +124,11 @@ the tighter threshold reduces that endpoint correction to 0.027 dp. The
 and [numeric results](../.local-research/navigation-20261115/spring-endpoints.txt)
 record this adapter precision check; they are not device frame measurements.
 
-The compact surface also bounds its material geometry to the same progress as
-its measured capsule, selected content, and hit surface. Extrapolating raw
-normalized spring progress beyond one magnifies a 1.5% overtravel into a
-43.9-by-47.8 dp ellipse instead of the intended 48 dp circle; negative overtravel
-extends the expanded bar's trailing edge. The driver keeps its spring timing,
-while the shape and adjacent search control remain inside their endpoints.
+The compact surface follows raw spring progress for its visual dimensions and
+inset, including overshoot at both ends. Its measured capsule and content progress
+remain bounded. The adjacent search control also retains its spring overtravel.
+This smooth deformation and return are intentional; the tighter termination
+threshold above prevents a visible final correction without clipping the bounce.
 [Follow-up evidence](../.local-research/followup-20261115/navigation/README.md)
 contains the geometry probe and real-interaction frame tests.
 
