@@ -85,15 +85,13 @@ frame. Prominent and custom surfaces therefore retain their own optical backing
 instead of inheriting navigation-only treatment before the live anchor returns.
 
 Popup source ownership and visibility are independent. The source stays visible while
-the popup is measured and records its first frame, then the retained portal owns its
-pixels. At dismissal, the source becomes visible before the popup window is removed;
-the portal remains valid through that final main-window frame. The same ownership
-flag makes the live source and the popup surrogate mutually exclusive, including
-the source glass material. Both draw callbacks read that flag directly; copying it
-through composition can leave the popup drawing the previous frame's ownership.
-Keeping the popup window and portal alive does not draw
-a second copy over translucent source pixels. The closing-handoff screenshot
-regression checks a half-transparent source against its original color.
+the popup is measured and records its initial preview. On Android 14 and later, the
+source and popup windows synchronize that preview handoff through a SurfaceSyncGroup;
+other supported versions wait for the consumer window frame. Closing restores the
+live source and hides the popup preview before releasing the portal lease. The lease
+may end in that same frame once the synchronized handoff completes. The closing
+screenshot regression checks that a half-transparent source retains its original
+color throughout the handoff, including after the popup window is removed.
 
 Animated Gaussian fields use a tangent probe at least one field texel wide. A
 subpixel probe on a 2–10 px bilinear field follows individual cell derivatives, causing

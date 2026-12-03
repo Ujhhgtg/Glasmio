@@ -8,8 +8,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -177,6 +178,7 @@ fun GlasmioSwitch(
                 updateValue(fraction)
             },
             consumeGestures = true,
+            horizontalDragOnly = true,
             onDragCancelled = {
                 didDrag = false
                 fraction = if (currentChecked) 1f else 0f
@@ -195,8 +197,17 @@ fun GlasmioSwitch(
         }
     }
 
+    val isLifted by remember(animation) { derivedStateOf { animation.pressProgress > 0.0001f } }
     val trackBackdrop = rememberLayerBackdrop()
     val thumbBackdrop = rememberCombinedBackdrop(backdrop, trackBackdrop)
+    val restingThumbModifier = remember(animation) {
+        Modifier.graphicsLayer {
+            // Velocity deformation is independent of the native lens's measured lift.
+            val velocity = animation.velocity / 50f
+            scaleX = 1f / (1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f))
+            scaleY = 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+        }.background(Color.White, Capsule())
+    }
     val thumbGlassModifier = remember(thumbBackdrop, animation, appearance, colors.isDark, onColor) {
         Modifier.drawPlainBackdrop(
             backdrop = if (appearance.usesRefraction) thumbBackdrop else emptyBackdrop(),
@@ -241,7 +252,7 @@ fun GlasmioSwitch(
     ) {
         Box(
             Modifier
-                .then(if (appearance.usesRefraction) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
+                .then(if (appearance.usesRefraction && isLifted) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
                 .clip(Capsule())
                 .drawBehind { drawRect(colorLerp(track, onColor, animation.value)) }
                 .size(width = 63.dp, height = 28.dp),
@@ -258,7 +269,7 @@ fun GlasmioSwitch(
                     NativeControlLensStyle.SwitchThumb,
                     horizontalProgress = { if (appearance.usesRefraction) animation.pressProgress else 0f },
                 )
-                .then(thumbGlassModifier),
+                .then(if (appearance.usesRefraction && isLifted) thumbGlassModifier else restingThumbModifier),
         )
     }
 }
@@ -443,37 +454,28 @@ fun GlasmioSlider(
             Modifier.fillMaxSize()
                 .pointerInput(enabled, valueRange, animation) {
                     if (!enabled) return@pointerInput
-                    detectTapGestures(
-                        onPress = {
-                            animation.press()
-                            tryAwaitRelease()
-                            if (!dragging) animation.release()
-                        },
-                        onTap = { position ->
-                            if (currentEnabled) {
-                                updateFromPosition(position.x)
-                                currentOnValueChangeFinished?.invoke()
-                            }
-                        },
-                    )
-                }
-                .pointerInput(enabled, valueRange, animation) {
-                    if (!enabled) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onDragStart = { position ->
-                            if (currentEnabled) {
-                                dragValue = currentValue
-                                dragging = true
-                                animation.press()
-                                updateFromPosition(position.x)
-                            }
-                        },
-                        onDragEnd = { finishGesture() },
-                        onDragCancel = { finishGesture() },
-                        onHorizontalDrag = { change, _ ->
-                            if (currentEnabled) updateFromPosition(change.position.x)
-                        },
-                    )
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        animation.press()
+                        try {
+                            awaitHorizontalControlGesture(
+                                down,
+                                onTap = { up ->
+                                    updateFromPosition(up.position.x)
+                                    currentOnValueChangeFinished?.invoke()
+                                },
+                                onDrag = { _, position, _ ->
+                                    if (!dragging) {
+                                        dragValue = currentValue
+                                        dragging = true
+                                    }
+                                    updateFromPosition(position.x)
+                                },
+                            )
+                        } finally {
+                            if (dragging) finishGesture() else animation.release()
+                        }
+                    }
                 },
         )
     }
@@ -587,6 +589,7 @@ fun <T> GlasmioSegmentedControl(
                 pressedScale = SegmentedIndicatorPressedScale,
                 dragCoordinateSpace = { dragCoordinateSpace.value },
                 sharedValueAnimation = positionAnimation,
+                consumeGestures = true,
                 horizontalDragOnly = true,
                 onDragStarted = {},
                 onDragStopped = {
@@ -622,6 +625,7 @@ fun <T> GlasmioSegmentedControl(
                 }
             }
         }
+        val isLifted by remember(animation) { derivedStateOf { animation.pressProgress > 0.0001f } }
         val indicatorGlassModifier = remember(indicatorBackdrop, tabsBackdrop, animation, appearance, isLight, indicatorColor) {
             if (!appearance.usesRefraction) Modifier else Modifier.drawPlainBackdrop(
                 backdrop = indicatorBackdrop,
@@ -643,29 +647,43 @@ fun <T> GlasmioSegmentedControl(
             )
         }
 
-        // 1. Record the actual track independently from both label planes.
+        // 1. Record the actual track independently from both label planes while lifted.
         Box(
             Modifier.fillMaxSize()
-                .then(if (appearance.usesRefraction) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
+                .then(if (appearance.usesRefraction && isLifted) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
                 .clip(Capsule())
                 .background(trackColor),
         )
+        // Resting indicator shares the exact solid capsule behind Layer 1 labels without
+        // capturing the page backdrop or compiling the control-lens shader until lifted.
+        if (selectedIndex >= 0 && (!appearance.usesRefraction || !isLifted)) {
+            Box(
+                Modifier
+                    .align(AbsoluteAlignment.TopLeft)
+                    .graphicsLayer {
+                        val visualIndex = if (isLtr) animation.value else items.lastIndex - animation.value
+                        translationX = trackPaddingPx + visualIndex * tabWidthPx
+                        translationY = trackPaddingPx
+                        val velocity = animation.velocity / 10f
+                        scaleX = 1f / (1f - (velocity * .75f).fastCoerceIn(-.18f, .18f))
+                        scaleY = 1f - (velocity * .25f).fastCoerceIn(-.14f, .14f)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                    }
+                    .height(indicatorHeight)
+                    .layout { measurable, constraints ->
+                        val width = indicatorWidthPx.fastRoundToInt()
+                        val placeable = measurable.measure(
+                            constraints.copy(minWidth = width, maxWidth = width),
+                        )
+                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                    }
+                    .background(indicatorColor, Capsule()),
+            )
+        }
         Row(
             Modifier
                 .fillMaxSize()
                 .clip(Capsule())
-                .drawBehind {
-                    if (!appearance.usesRefraction && selectedIndex >= 0) {
-                        val visualIndex = if (isLtr) animation.value else items.lastIndex - animation.value
-                        val pillHeight = indicatorHeight.toPx()
-                        drawRoundRect(
-                            color = indicatorColor,
-                            topLeft = Offset(trackPaddingPx + visualIndex * tabWidthPx, trackPaddingPx),
-                            size = Size(indicatorWidthPx, pillHeight),
-                            cornerRadius = CornerRadius(pillHeight / 2f),
-                        )
-                    }
-                }
                 .padding(vertical = 2.dp),
         ) {
             SegmentedTabContent(
@@ -677,8 +695,8 @@ fun <T> GlasmioSegmentedControl(
             )
         }
 
-        // 2. Keep the original labels in a separate, unfiltered portal recording.
-        if (appearance.usesRefraction) Row(
+        // 2. Keep the original labels in a separate, unfiltered portal recording only while lifted.
+        if (appearance.usesRefraction && isLifted) Row(
             Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
@@ -729,7 +747,7 @@ fun <T> GlasmioSegmentedControl(
                             if (appearance.usesRefraction) animation.pressProgress else 0f
                         },
                     )
-                    .then(indicatorGlassModifier),
+                    .then(if (appearance.usesRefraction && isLifted) indicatorGlassModifier else Modifier),
             )
         }
     }

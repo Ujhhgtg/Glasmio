@@ -1,8 +1,10 @@
 package io.github.neoruaa.glasmio.sample
 
 import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -14,8 +16,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.navigation3.runtime.NavEntry
@@ -109,6 +113,400 @@ class NavigationClockTest {
                 }
             }
             rule.runOnUiThread { assertEquals("Every Back route must finish the interrupted entry", 3, pops) }
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun backClosesOnlyASidebarThatOverlaysTheMeasuredPage() {
+        lateinit var navigation: GlasmioAdaptiveNavigationState
+        var sidebarWidth by mutableStateOf(280.2.dp)
+        var pageBacks = 0
+        rule.setContent {
+            GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                CompositionLocalProvider(LocalDensity provides Density(2f)) {
+                    navigation = rememberGlasmioAdaptiveNavigationState(initiallyExpanded = true)
+                    GlasmioAdaptiveNavigationScaffold(
+                        state = navigation, sidebar = {}, sidebarWidth = sidebarWidth,
+                        modifier = Modifier.requiredWidth(600.dp).fillMaxHeight(),
+                        layout = GlasmioNavigationLayout.TopTabs,
+                    ) { BackHandler { pageBacks++ } }
+                }
+            }
+        }
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.runOnIdle {
+            assertTrue(navigation.sidebarExpanded)
+            assertEquals(1, pageBacks)
+            sidebarWidth = 281.dp
+        }
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.runOnIdle {
+            assertFalse(navigation.sidebarExpanded)
+            assertEquals(1, pageBacks)
+        }
+    }
+
+    @Test fun backButtonDuringPushReversesThePresentedPage() {
+        val stack = mutableStateListOf("A")
+        val motion = GlasmioNavHeaderMotion("A")
+        var pops = 0
+        val goBack: () -> Unit = {
+            pops++
+            stack.removeAt(stack.lastIndex)
+        }
+        rule.setContent {
+            GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                GlasmioNavigationScaffold(motion, header = { key ->
+                    val leading = if (key == "B") {
+                        listOf(GlasmioHeaderGroup("navigation", listOf(
+                            GlasmioHeaderAction("back", "chevron.backward", "Page Back", goBack) { Text("‹") },
+                        )))
+                    } else emptyList()
+                    GlasmioHeaderSpec("Title $key", leading = leading)
+                }) {
+                    GlasmioNavDisplay(stack, motion, onBack = goBack, entryProvider = { key ->
+                        NavEntry(key, contentKey = key) {
+                            Box(Modifier.fillMaxSize().background(Color.White).testTag("button-page-$key")) {
+                                GlasmioPageTitle(key)
+                            }
+                        }
+                    })
+                }
+            }
+        }
+
+        val sourcePage = rule.onNodeWithTag("button-page-A")
+        val enteringPage = rule.onNodeWithTag("button-page-B")
+        val backButton = rule.onNode(hasContentDescription("Page Back") and hasClickAction())
+        val sourceBounds = sourcePage.fetchSemanticsNode().boundsInRoot
+        val sourceTitle = rule.onNodeWithText("Title A").fetchSemanticsNode().boundsInRoot
+        rule.mainClock.autoAdvance = false
+        try {
+            rule.runOnUiThread { stack.add("B") }
+            rule.mainClock.advanceTimeBy(144)
+            val previousPosition = enteringPage.fetchSemanticsNode().boundsInRoot.left
+            rule.mainClock.advanceTimeByFrame()
+            val beforeBack = enteringPage.fetchSemanticsNode().boundsInRoot.left
+            val entryPlayTime = rule.runOnUiThread { motion.frame.value.playTimeNanos }
+            assertTrue("The page must still be entering", beforeBack > sourceBounds.left + 1f)
+            assertTrue("The entrance clock must be running", entryPlayTime > 0L)
+
+            val handoffTime = rule.mainClock.currentTime
+            backButton.performSemanticsAction(SemanticsActions.OnClick) { it() }
+            assertEquals(handoffTime, rule.mainClock.currentTime)
+            rule.mainClock.advanceTimeByFrame()
+            val afterBack = enteringPage.fetchSemanticsNode().boundsInRoot.left
+            // The push can tick once before recomposition handles the new stack.
+            assertEquals("Back must keep the current presentation at the handoff",
+                beforeBack, afterBack, previousPosition - beforeBack + 2f)
+            rule.runOnUiThread {
+                assertTrue("Back must keep the entrance clock at the handoff",
+                    kotlin.math.abs(motion.frame.value.playTimeNanos - entryPlayTime) <= 32_000_000L)
+            }
+            rule.mainClock.advanceTimeBy(64)
+            val exiting = enteringPage.fetchSemanticsNode().boundsInRoot.left
+            assertTrue("The interrupted page must move out to the right", exiting > afterBack + 1f)
+            rule.onNodeWithText("Title B").assertExists()
+            rule.runOnUiThread {
+                assertEquals(GlasmioNavigationOperation.Pop, motion.frame.value.operation)
+                assertEquals(GlasmioNavigationPhase.Settling, motion.frame.value.phase)
+                assertEquals("B", motion.frame.value.fromEntryKey)
+                assertEquals("A", motion.frame.value.toEntryKey)
+                assertTrue("Back must reverse the same entrance clock",
+                    motion.frame.value.playTimeNanos in 1L until entryPlayTime)
+            }
+
+            rule.mainClock.advanceTimeBy(1_200)
+            enteringPage.assertDoesNotExist()
+            backButton.assertDoesNotExist()
+            assertEquals(sourceBounds, sourcePage.fetchSemanticsNode().boundsInRoot)
+            assertEquals(sourceTitle, rule.onNodeWithText("Title A").fetchSemanticsNode().boundsInRoot)
+            rule.runOnUiThread {
+                assertEquals(listOf("A"), stack.toList())
+                assertEquals(1, pops)
+                assertEquals(GlasmioNavigationPhase.Idle, motion.frame.value.phase)
+                assertEquals("A", motion.committedKey)
+            }
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun reopeningDuringExitWaitsForTheOutgoingPage() {
+        val stack = mutableStateListOf("A")
+        val motion = GlasmioNavHeaderMotion("A")
+        var opens = 0
+        var pops = 0
+        val goBack: () -> Unit = {
+            pops++
+            stack.removeAt(stack.lastIndex)
+        }
+        rule.setContent {
+            GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                GlasmioNavDisplay(stack, motion, onBack = goBack, entryProvider = { key ->
+                    NavEntry(key, contentKey = key) {
+                        Box(Modifier.fillMaxSize().background(Color.White).testTag("reopen-page-$key")) {
+                            if (key == "A") {
+                                Text("Open detail", Modifier.align(Alignment.CenterStart).padding(start = 104.dp)
+                                    .testTag("reopen-trigger").clickable { stack.add("B${++opens}") })
+                            } else {
+                                Text("Back", Modifier.testTag("reopen-back").clickable(onClick = goBack))
+                            }
+                        }
+                    }
+                })
+            }
+        }
+
+        fun page(key: String) = rule.onNodeWithTag("reopen-page-$key")
+        fun click(tag: String) = rule.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick) { it() }
+        val rootBounds = page("A").fetchSemanticsNode().boundsInRoot
+        fun reopenDuringExit(outgoing: String, incoming: String) {
+            val beforeRequest = page(outgoing).fetchSemanticsNode().boundsInRoot.left
+            assertTrue("The outgoing page must still be sliding away", beforeRequest > rootBounds.left + 1f)
+            click("reopen-trigger")
+            rule.runOnUiThread { assertEquals(listOf("A", incoming), stack.toList()) }
+
+            rule.mainClock.advanceTimeBy(32)
+            page(incoming).assertDoesNotExist()
+            assertTrue("Reopening must not pull the outgoing page back onto the screen",
+                page(outgoing).fetchSemanticsNode().boundsInRoot.left >= beforeRequest - 2f)
+
+            repeat(80) {
+                rule.mainClock.advanceTimeByFrame()
+                val incomingBounds = rule.onAllNodesWithTag("reopen-page-$incoming")
+                    .fetchSemanticsNodes().firstOrNull()?.boundsInRoot
+                if (incomingBounds != null && incomingBounds.width > 1f) {
+                    val outgoingVisible = rule.onAllNodesWithTag("reopen-page-$outgoing")
+                        .fetchSemanticsNodes().any { it.boundsInRoot.width > 1f }
+                    assertFalse("Only one detail page may be visible", outgoingVisible)
+                    assertTrue("The new detail must enter from the right", incomingBounds.left > rootBounds.left + 1f)
+                    return
+                }
+            }
+            fail("The accepted navigation request must start after the outgoing page exits")
+        }
+
+        rule.mainClock.autoAdvance = false
+        try {
+            click("reopen-trigger")
+            rule.mainClock.advanceTimeBy(160)
+            click("reopen-back")
+            rule.mainClock.advanceTimeBy(64)
+            reopenDuringExit("B1", "B2")
+
+            rule.mainClock.advanceTimeBy(120)
+            click("reopen-back")
+            rule.mainClock.advanceTimeBy(64)
+            reopenDuringExit("B2", "B3")
+
+            rule.mainClock.advanceTimeBy(1_200)
+            rule.runOnUiThread { assertEquals("B3", motion.committedKey) }
+            click("reopen-back")
+            rule.mainClock.advanceTimeBy(96)
+            reopenDuringExit("B3", "B4")
+
+            rule.mainClock.advanceTimeBy(1_200)
+            assertEquals(rootBounds, page("B4").fetchSemanticsNode().boundsInRoot)
+            click("reopen-back")
+            rule.mainClock.advanceTimeBy(1_200)
+            assertEquals(rootBounds, page("A").fetchSemanticsNode().boundsInRoot)
+            page("B4").assertDoesNotExist()
+            rule.runOnUiThread {
+                assertEquals(listOf("A"), stack.toList())
+                assertEquals(4, pops)
+                assertEquals(GlasmioNavigationPhase.Idle, motion.frame.value.phase)
+                assertEquals("A", motion.committedKey)
+            }
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun queuedNavigationDuringClosingExitBlocksPhantomSecondTap() {
+        val stack = mutableStateListOf("A")
+        val motion = GlasmioNavHeaderMotion("A")
+        val goBack: () -> Unit = { stack.removeAt(stack.lastIndex) }
+        rule.setContent {
+            GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                GlasmioNavDisplay(stack, motion, onBack = goBack, entryProvider = { key ->
+                    NavEntry(key, contentKey = key) {
+                        Box(Modifier.fillMaxSize().background(Color.White).testTag("phantom-page-$key")) {
+                            if (key == "A") {
+                                Column(Modifier.align(Alignment.CenterStart).padding(start = 104.dp)) {
+                                    Text("Open B", Modifier.testTag("open-B").clickable { stack.add("B") })
+                                    Text("Open C", Modifier.testTag("open-C").clickable { stack.add("C") })
+                                }
+                            } else {
+                                Text("Back", Modifier.testTag("phantom-back").clickable(onClick = goBack))
+                            }
+                        }
+                    }
+                })
+            }
+        }
+
+        rule.mainClock.autoAdvance = false
+        try {
+            rule.runOnUiThread { stack.add("B") }
+            rule.mainClock.advanceTimeBy(1_200)
+            rule.runOnUiThread(goBack)
+            rule.mainClock.advanceTimeBy(96)
+            // First tap during closing pop queues B; a second tap on C before
+            // the closing page finishes exiting must be blocked rather than stacking a phantom route.
+            rule.onNodeWithTag("open-B").performTouchInput {
+                down(center)
+                up()
+            }
+            rule.mainClock.advanceTimeByFrame()
+            rule.runOnUiThread { assertEquals(listOf("A", "B"), stack.toList()) }
+
+            rule.onNodeWithTag("open-C").performTouchInput {
+                down(center)
+                up()
+            }
+            rule.mainClock.advanceTimeBy(1_200)
+            rule.runOnUiThread {
+                assertEquals("Queued closing pop must ignore duplicate taps on the stale destination",
+                    listOf("A", "B"), stack.toList())
+                assertEquals("B", motion.committedKey)
+            }
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun switchingFromDetailToAnotherRetainedTabPopsDetailToTheRight() {
+        val tabs = setOf<Any>("Home", "Library")
+        val stack = mutableStateListOf("Home")
+        val motion = GlasmioNavHeaderMotion("Home") { from, to, pop ->
+            when {
+                from in tabs && to in tabs -> GlasmioNavigationOperation.Tab
+                pop -> GlasmioNavigationOperation.Pop
+                else -> GlasmioNavigationOperation.Push
+            }
+        }
+        rule.setContent {
+            GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                GlasmioNavDisplay(
+                    stack,
+                    motion,
+                    retainedTabKeys = tabs,
+                    onBack = { if (stack.size > 1) stack.removeAt(stack.lastIndex) },
+                    entryProvider = { key ->
+                        NavEntry(key, contentKey = key) {
+                            Box(Modifier.fillMaxSize().background(Color.White).testTag("tab-pop-$key"))
+                        }
+                    },
+                )
+            }
+        }
+
+        val rootBounds = rule.onNodeWithTag("tab-pop-Home").fetchSemanticsNode().boundsInRoot
+        rule.mainClock.autoAdvance = false
+        try {
+            // Push a secondary detail page from Home: [Home] -> [Home, Detail].
+            rule.runOnUiThread { stack.add("Detail") }
+            rule.mainClock.advanceTimeBy(1_200)
+            assertEquals(rootBounds, rule.onNodeWithTag("tab-pop-Detail").fetchSemanticsNode().boundsInRoot)
+
+            // Switch via TopNav to another retained tab: [Home, Detail] -> [Home, Library].
+            rule.runOnUiThread {
+                stack.clear()
+                stack.add("Home")
+                stack.add("Library")
+            }
+            rule.mainClock.advanceTimeBy(96)
+            val detailLeft = rule.onNodeWithTag("tab-pop-Detail").fetchSemanticsNode().boundsInRoot.left
+            val libraryLeft = rule.onNodeWithTag("tab-pop-Library").fetchSemanticsNode().boundsInRoot.left
+            assertTrue(
+                "Detail page must slide out to the right instead of parallaxing left (left=$detailLeft, root=${rootBounds.left})",
+                detailLeft > rootBounds.left + 20f,
+            )
+            assertTrue(
+                "Underlying retained tab must uncover from the left parallax offset (left=$libraryLeft, root=${rootBounds.left})",
+                libraryLeft < rootBounds.left,
+            )
+            rule.runOnUiThread {
+                assertEquals(GlasmioNavigationOperation.Pop, motion.frame.value.operation)
+            }
+
+            rule.mainClock.advanceTimeBy(1_200)
+            rule.onNodeWithTag("tab-pop-Detail").assertDoesNotExist()
+            assertEquals(rootBounds, rule.onNodeWithTag("tab-pop-Library").fetchSemanticsNode().boundsInRoot)
+            rule.runOnUiThread {
+                assertEquals(GlasmioNavigationPhase.Idle, motion.frame.value.phase)
+                assertEquals("Library", motion.committedKey)
+            }
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun predictiveCancellationAfterPopKeepsTheSamePresentation() {
+        val stack = mutableStateListOf("A", "B", "C")
+        val motion = GlasmioNavHeaderMotion("C")
+        val goBack: () -> Unit = { stack.removeAt(stack.lastIndex) }
+        rule.setContent {
+            GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                GlasmioNavDisplay(stack, motion, onBack = goBack, entryProvider = { key ->
+                    NavEntry(key, contentKey = key) {
+                        Box(Modifier.fillMaxSize().background(Color.White).testTag("cancel-page-$key"))
+                    }
+                })
+            }
+        }
+
+        fun page(key: String) = rule.onNodeWithTag("cancel-page-$key")
+        fun canceledSwipe(from: String, to: String): Float {
+            val sourceBounds = page(from).fetchSemanticsNode().boundsInRoot
+            fun travel() = (page(from).fetchSemanticsNode().boundsInRoot.left - sourceBounds.left) / sourceBounds.width
+
+            rule.runOnUiThread {
+                val dispatcher = rule.activity.onBackPressedDispatcher
+                dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 100f, 0f, BackEventCompat.EDGE_LEFT))
+                dispatcher.dispatchOnBackProgressed(BackEventCompat(200f, 100f, .55f, BackEventCompat.EDGE_LEFT))
+            }
+            rule.mainClock.advanceTimeBy(288)
+            val tracking = travel()
+            assertEquals("Predictive Back must move the source page with the gesture", .55f, tracking, .02f)
+            page(to).assertExists()
+            rule.runOnUiThread {
+                assertEquals(GlasmioNavigationPhase.Tracking, motion.frame.value.phase)
+                rule.activity.onBackPressedDispatcher.dispatchOnBackCancelled()
+            }
+
+            rule.mainClock.advanceTimeByFrame()
+            assertEquals("Cancel must start from the tracked presentation", tracking, travel(), .02f)
+            rule.mainClock.advanceTimeBy(64)
+            val settling = travel()
+            assertTrue("Cancel must move the source back toward its resting position",
+                settling > 0f && settling < tracking - .01f)
+            rule.runOnUiThread { assertEquals(GlasmioNavigationPhase.Canceling, motion.frame.value.phase) }
+
+            rule.mainClock.advanceTimeBy(1_200)
+            assertEquals(sourceBounds, page(from).fetchSemanticsNode().boundsInRoot)
+            page(to).assertDoesNotExist()
+            rule.runOnUiThread {
+                assertEquals(from, stack.last())
+                assertEquals(GlasmioNavigationPhase.Idle, motion.frame.value.phase)
+                assertEquals(from, motion.committedKey)
+            }
+            return settling
+        }
+
+        rule.mainClock.autoAdvance = false
+        try {
+            val baseline = canceledSwipe("C", "B")
+            rule.runOnUiThread(goBack)
+            rule.mainClock.advanceTimeBy(1_200)
+            rule.runOnUiThread {
+                assertEquals("B", motion.committedKey)
+                assertEquals(GlasmioNavigationOperation.Pop, motion.frame.value.operation)
+            }
+            assertEquals("An earlier pop must not change predictive cancellation motion",
+                baseline, canceledSwipe("B", "A"), .03f)
         } finally {
             rule.mainClock.autoAdvance = true
         }
@@ -350,9 +748,7 @@ class NavigationClockTest {
             GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
                 GlasmioNavigationScaffold(motion, header = { entry ->
                     headerCalls++
-                    GlasmioHeaderSpec("Title $entry", leading = listOf(GlasmioHeaderGroup("navigation", listOf(
-                        GlasmioHeaderAction("navigation", "back", "Navigation action", {}) { Text("Back") },
-                    ))), trailing = listOf(GlasmioHeaderGroup("primary", listOf(
+                    GlasmioHeaderSpec("Title $entry", trailing = listOf(GlasmioHeaderGroup("primary", listOf(
                         GlasmioHeaderAction("same.action", "moon", "Stable action", {
                             actionFrames += motion.frame.value
                         }) {
@@ -378,9 +774,13 @@ class NavigationClockTest {
         }
         rule.waitForIdle()
         fun titleBounds(key: String) = rule.onNodeWithText("Title $key").fetchSemanticsNode().boundsInRoot
+        // A root title without leading actions now uses the leading title treatment.
+        // Preserve that offset while checking that title and page share every transform.
+        val titleOffset = titleBounds("A").center.x -
+            rule.onNodeWithTag("page-marker-A").fetchSemanticsNode().boundsInRoot.center.x
         fun assertTitleFollowsPage(key: String) {
             val marker = rule.onNodeWithTag("page-marker-$key").fetchSemanticsNode().boundsInRoot
-            assertEquals("The title must use its own page's transform", marker.center.x, titleBounds(key).center.x, 1f)
+            assertEquals("The title must use its own page's transform", marker.center.x + titleOffset, titleBounds(key).center.x, 1f)
             rule.onAllNodesWithText("Title $key").assertCountEquals(1)
         }
         val originalTitle = titleBounds("A")

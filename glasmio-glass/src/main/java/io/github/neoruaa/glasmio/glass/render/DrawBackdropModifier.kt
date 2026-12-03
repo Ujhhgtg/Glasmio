@@ -13,8 +13,11 @@ import androidx.compose.ui.unit.IntRect
 import io.github.neoruaa.glasmio.glass.boundedSampleRegion
 import io.github.neoruaa.glasmio.glass.NativeGlassAtlasBackingCopy
 import io.github.neoruaa.glasmio.glass.NativeGlassAtlasPasses
+import io.github.neoruaa.glasmio.glass.hasDeferredSharedCapture
+import io.github.neoruaa.glasmio.glass.observeDetachedSharedBackdrop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.setValue
@@ -85,6 +88,85 @@ private val DefaultShadow = { Shadow.Default }
 private val FullResolutionSampling: (Size, Density) -> Float = { _, _ -> 1f }
 private val DefaultOnDrawBackdrop: DrawScope.(DrawScope.() -> Unit) -> Unit = { it() }
 private val NoBackdropEffects: BackdropEffectScope.() -> Unit = {}
+
+/** Draws [backdrop] directly into the current draw pass without allocating an offscreen layer or RenderEffect. */
+fun Modifier.drawDirectBackdrop(backdrop: Backdrop): Modifier =
+    this.then(DirectBackdropElement(backdrop))
+
+private class DirectBackdropElement(
+    val backdrop: Backdrop,
+) : ModifierNodeElement<DirectBackdropNode>() {
+    override fun create(): DirectBackdropNode = DirectBackdropNode(backdrop)
+
+    override fun update(node: DirectBackdropNode) {
+        node.updateBackdrop(backdrop)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "drawDirectBackdrop"
+        properties["backdrop"] = backdrop
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is DirectBackdropElement && backdrop == other.backdrop)
+
+    override fun hashCode(): Int = backdrop.hashCode()
+}
+
+private class DirectBackdropNode(
+    private var backdrop: Backdrop,
+) : DrawModifierNode, GlobalPositionAwareModifierNode, Modifier.Node() {
+    private var layoutCoordinates: LayoutCoordinates? = null
+    private var sourceObservation: (() -> Unit)? = null
+
+    fun updateBackdrop(value: Backdrop) {
+        if (backdrop === value) return
+        backdrop = value
+        observeSource()
+        invalidateDraw()
+    }
+
+    private fun observeSource() {
+        sourceObservation?.invoke()
+        sourceObservation = if (isAttached) {
+            backdrop.observeSourceChanges { if (isAttached) invalidateDraw() }
+        } else null
+    }
+
+    override fun onAttach() {
+        observeSource()
+    }
+
+    override fun onDetach() {
+        sourceObservation?.invoke()
+        sourceObservation = null
+        layoutCoordinates = null
+    }
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        if (coordinates.isAttached && layoutCoordinates !== coordinates) {
+            layoutCoordinates = coordinates
+            if (backdrop.isCoordinatesDependent) invalidateDraw()
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (backdrop.hasDeferredSharedCapture()) {
+            backdrop.observeDetachedSharedBackdrop(this@DirectBackdropNode, layoutCoordinates, drawContext.canvas)
+        }
+        val canvas = drawContext.canvas
+        canvas.save()
+        try {
+            canvas.clipRect(0f, 0f, size.width, size.height)
+            with(backdrop) {
+                drawBackdrop(density = this@draw, coordinates = layoutCoordinates)
+            }
+        } finally {
+            canvas.restore()
+        }
+        drawContent()
+    }
+}
 
 /** Observe raw local backing without adding any visible material, layout layer or clip. */
 fun Modifier.sampleBackdropLuminance(
@@ -346,6 +428,7 @@ private class DrawBackdropNode(
         object : BackdropEffectScopeImpl() {
 
             override val supportsNativeControlLensConsumerSharing: Boolean get() = true
+            override val supportsTwoRateNativeOpticalStage: Boolean get() = true
             override val supportsNativeGlassHardwareLinearSampling: Boolean get() = true
             override val supportsNativeControlLensPlaneStages: Boolean
                 get() = onDrawBackdrop === DefaultOnDrawBackdrop &&
@@ -398,8 +481,15 @@ private class DrawBackdropNode(
     }
     private val foregroundClipPath = Path()
     private var foregroundClipRoundRect: RoundRect? = null
+    private var cachedOutlineShape: Shape? = null
+    private var cachedOutlineSize = Size.Unspecified
+    private var cachedOutlineDensity = Float.NaN
+    private var cachedOutlineFontScale = Float.NaN
+    private var cachedOutlineDirection: LayoutDirection? = null
+    private var cachedOutline: Outline? = null
     private var completedLayout by mutableStateOf(false)
-    private var effectsDirty = true
+    private var effectRevision by mutableIntStateOf(0)
+    private var appliedEffectRevision = -1
 
     private val layoutLayerBlock: GraphicsLayerScope.() -> Unit = {
         // The native background owns its SDF coverage, including the exterior key/fill strip.
@@ -540,7 +630,9 @@ private class DrawBackdropNode(
     }
     private val recordAtlasBackingBlock: DrawScope.() -> Unit = {
         val atlas = effectScope.materializedMipAtlas
+        val opticalStage = effectScope.materializedOpticalStage
         if (atlas?.hasControlPlanes == true) atlasPasses?.drawControlPlanes(this, atlas)
+        else if (opticalStage != null) atlasPasses?.drawTwoRateConsumerInputs(this, opticalStage)
         else atlasProducerLayer?.let { drawLayer(it) }
     }
     private val recordAtlasConsumerBlock: DrawScope.() -> Unit = { atlasBackingLayer?.let { drawLayer(it) } }
@@ -605,15 +697,31 @@ private class DrawBackdropNode(
             }
             val producerEffects = effectScope.materializedInputEffects
             val mipAtlas = effectScope.materializedMipAtlas
+            val opticalStage = effectScope.materializedOpticalStage
             if (mipAtlas != null || producerEffects.isNotEmpty()) {
                 val context = requireGraphicsContext()
                 val passes = atlasPasses ?: NativeGlassAtlasPasses(context).also { atlasPasses = it }
                 val previous = if (mipAtlas?.hasControlPlanes == true) {
+                    val controlFullBacking = effectScope.nativeGlassHardwareRendering &&
+                        android.os.Build.VERSION.SDK_INT >= 36
                     passes.recordControlPlanes(mipAtlas,
                         record = { target, targetSize, block ->
                             recordLayer(this@DrawBackdropNode, target, targetSize, block)
                         },
-                        sourceBlock = if (source != null) recordBackdropFromLuminanceBlock else recordBackdropBlock)
+                        sourceBlock = if (source != null) recordBackdropFromLuminanceBlock else recordBackdropBlock,
+                        fullHardwareBacking = controlFullBacking)
+                    null
+                } else if (mipAtlas != null && opticalStage != null) {
+                    passes.recordTwoRatePyramid(
+                        mipAtlas,
+                        opticalStage,
+                        inputEffects = producerEffects,
+                        sourceSupport = if (mipAtlas.canPropagateSourceBounds && producerEffects.isEmpty()) boundedSourcePixels(baseSize) else null,
+                        record = { target, targetSize, block ->
+                            recordLayer(this@DrawBackdropNode, target, targetSize, block)
+                        },
+                        sourceBlock = if (source != null) recordBackdropFromLuminanceBlock else recordBackdropBlock,
+                    )
                     null
                 } else if (mipAtlas != null) passes.recordPyramid(
                     mipAtlas,
@@ -640,7 +748,7 @@ private class DrawBackdropNode(
                 // Material and control consumers sample only their original packed tile rectangles.
                 // Extending its private input subset to the real backing lets Skia use hardware edges.
                 val finalInputSize = if (effectScope.nativeGlassHardwareRendering && effectScope.nativeMaterialCompleted &&
-                    mipAtlas != null && (mipAtlas.textureStages.isNotEmpty() || mipAtlas.hasControlPlanes) &&
+                    mipAtlas != null && (mipAtlas.textureStages.isNotEmpty() || mipAtlas.hasControlPlanes || opticalStage != null) &&
                     android.os.Build.VERSION.SDK_INT >= 36) {
                     consumerSize.withFullHardwareBacking()
                 } else consumerSize
@@ -676,6 +784,9 @@ private class DrawBackdropNode(
     }
 
     override fun ContentDrawScope.draw() {
+        if (backdrop.hasDeferredSharedCapture()) {
+            backdrop.observeDetachedSharedBackdrop(this@DrawBackdropNode, layoutCoordinates, drawContext.canvas)
+        }
         if (luminanceState != null) {
             luminanceLogicalSize = size
             if (luminanceLogicalDensity.density != density || luminanceLogicalDensity.fontScale != fontScale) {
@@ -689,16 +800,18 @@ private class DrawBackdropNode(
             drawContent()
             return
         }
-        val managed = nativeGlassNeedsColorManagement(requireView())
+        val view = requireView()
+        val managed = nativeGlassNeedsColorManagement(view)
         val colorSpaceChanged = effectScope.colorManagedNativeGlass != managed
         effectScope.colorManagedNativeGlass = managed
-        val headroom = nativeGlassDisplayHeadroom(requireView())
+        val headroom = nativeGlassDisplayHeadroom(view)
         val headroomChanged = effectScope.nativeGlassHeadroom != headroom
         effectScope.nativeGlassHeadroom = headroom
         val geometryChanged = effectScope.update(this, samplingScale(size, this))
-        if (effectsDirty || geometryChanged || colorSpaceChanged || headroomChanged) {
+        val revision = effectRevision
+        if (revision != appliedEffectRevision || geometryChanged || colorSpaceChanged || headroomChanged) {
             observeEffects()
-            effectsDirty = false
+            appliedEffectRevision = revision
         }
 
         if (effectScope.nativeMaterialCompleted) {
@@ -709,7 +822,7 @@ private class DrawBackdropNode(
                 this@draw.drawContent()
                 onDrawFront?.invoke(this)
             }
-        } else if (shapeProvider.shape.createOutline(size, layoutDirection, this).needsConcaveClip()) {
+        } else if (resolveOutline(shapeProvider.shape, size, layoutDirection, this).needsConcaveClip()) {
             // The hardware outline clip can omit protrusions from concave shapes.
             withForegroundClip {
                 onDrawBehind?.invoke(this)
@@ -732,9 +845,11 @@ private class DrawBackdropNode(
                 // Exports retain full logical dimensions and full-resolution coatings/foreground.
                 if (effectScope.nativeMaterialCompleted) {
                     drawRecordedBackdrop()
-                    withForegroundClip {
-                        onDrawSurface?.invoke(this)
-                        onDrawFront?.invoke(this)
+                    if (onDrawSurface != null || onDrawFront != null) {
+                        withForegroundClip {
+                            onDrawSurface?.invoke(this)
+                            onDrawFront?.invoke(this)
+                        }
                     }
                 } else {
                     drawRecordedBackdrop()
@@ -746,13 +861,39 @@ private class DrawBackdropNode(
         }
     }
 
+    private fun resolveOutline(
+        shape: Shape,
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val existing = cachedOutline
+        if (existing != null &&
+            cachedOutlineShape == shape &&
+            cachedOutlineSize == size &&
+            cachedOutlineDensity == density.density &&
+            cachedOutlineFontScale == density.fontScale &&
+            cachedOutlineDirection == layoutDirection
+        ) {
+            return existing
+        }
+        return shape.createOutline(size, layoutDirection, density).also {
+            cachedOutlineShape = shape
+            cachedOutlineSize = size
+            cachedOutlineDensity = density.density
+            cachedOutlineFontScale = density.fontScale
+            cachedOutlineDirection = layoutDirection
+            cachedOutline = it
+        }
+    }
+
     private fun Outline.needsConcaveClip(): Boolean = this is Outline.Generic && !path.isConvex
 
     private inline fun DrawScope.withForegroundClip(block: DrawScope.() -> Unit) {
         val canvas = drawContext.canvas
         canvas.save()
         try {
-            when (val outline = shapeProvider.shape.createOutline(size, layoutDirection, this)) {
+            when (val outline = resolveOutline(shapeProvider.shape, size, layoutDirection, this)) {
                 is Outline.Rectangle -> canvas.clipRect(outline.rect)
                 is Outline.Rounded -> {
                     // Preserve stable geometry's path generation so HWUI can reuse its
@@ -1039,7 +1180,8 @@ private class DrawBackdropNode(
     fun invalidateDrawCache() {
         // Publish the filter only while recording its matching source planes. Applying it
         // to a retained atlas from the previous frame can expose rectangular artifacts.
-        effectsDirty = true
+        // The wrapped layer that records this draw must observe effect changes itself.
+        effectRevision++
         invalidateDraw()
     }
 
@@ -1061,7 +1203,7 @@ private class DrawBackdropNode(
         val graphicsContext = requireGraphicsContext()
         graphicsLayer = graphicsContext.createGraphicsLayer()
         observeBackdropSource()
-        effectsDirty = true
+        appliedEffectRevision = -1
     }
 
     override fun onDetach() {

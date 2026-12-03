@@ -1,25 +1,29 @@
 package io.github.neoruaa.glasmio.sample
 
 import android.content.Context
+import io.github.neoruaa.glasmio.core.DefaultGlassDiffusion
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 
 /** Host settings survive a fresh process; component examples keep their own local state. */
 internal data class DemoPreferences(
     val dark: Boolean,
+    val glassDiffusion: Float = DefaultGlassDiffusion,
     val hdrEffects: Boolean = false,
     val fpsCounter: Boolean = false,
     val rtl: Boolean = false,
     val separateNavigationItem: Boolean = true,
 ) {
-    fun save(context: Context) {
-        // Complete the small settings write before a new Activity/process reads its output mode.
-        context.getSharedPreferences(StoreName, Context.MODE_PRIVATE).edit()
+    fun save(context: Context, synchronous: Boolean = true) {
+        // Complete the small settings write synchronously before a new Activity/process reads its output mode.
+        val editor = context.getSharedPreferences(StoreName, Context.MODE_PRIVATE).edit()
             .putBoolean("dark", dark)
             .remove("reduceTransparency")
+            .putFloat("glassDiffusion", normalizeGlassDiffusion(glassDiffusion))
             .putBoolean("hdrEffects", hdrEffects)
             .putBoolean("fpsCounter", fpsCounter)
             .putBoolean("rtl", rtl)
             .putBoolean("separateNavigationItem", separateNavigationItem)
-            .commit()
+        if (synchronous) editor.commit() else editor.apply()
     }
 
     companion object {
@@ -29,6 +33,7 @@ internal data class DemoPreferences(
             val values = context.getSharedPreferences(StoreName, Context.MODE_PRIVATE)
             return DemoPreferences(
                 dark = values.getBoolean("dark", systemDark),
+                glassDiffusion = normalizeGlassDiffusion(values.getFloat("glassDiffusion", DefaultGlassDiffusion)),
                 hdrEffects = values.getBoolean("hdrEffects", false),
                 fpsCounter = values.getBoolean("fpsCounter", false),
                 rtl = values.getBoolean("rtl", false),

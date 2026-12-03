@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.6
+
+- Keep the navigation lens inside its contour and refresh its backdrop when lens effects change at fixed bounds.
+- Build Demo artifacts on branch and tag pushes and update the rolling prerelease from `main`.
+
+## 0.1.5
+
+- Add draggable vertical scrollbars, progressive blur at both bar edges, and window-level sheet overlays.
+- Preserve page stacks across tabs and refine navigation, menu transitions, and control gestures.
+- Add cascading-menu checkmarks, custom grouped-row labels, and additional sidebar row slots.
+- Render SF Symbols through SFCompose and add a Liquid Glass settings preview with a diffusion control.
+- Reduce backdrop work and reuse unchanged blur effects.
+
 ## 0.1.4
 
 - Support Android 12 and 12L with simplified glass rendering on API 31 and 32.

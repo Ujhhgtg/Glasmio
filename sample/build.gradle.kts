@@ -18,13 +18,13 @@ plugins {
 }
 android {
     namespace = "io.github.neoruaa.glasmio.sample"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
         applicationId = "io.github.neoruaa.glasmio.sample"
         minSdk = 31
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 7
+        versionName = "0.1.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }

@@ -11,13 +11,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.util.lerp
+import io.github.neoruaa.glasmio.glass.InteractiveHighlight
 import io.github.neoruaa.glasmio.glass.LiquidMenuSpring
 import io.github.neoruaa.glasmio.glass.LiquidMenuSpringSpec
+import io.github.neoruaa.glasmio.glass.awaitHorizontalControlGesture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -33,7 +34,7 @@ internal class NavigationTabMotion(
     private val heightPx: Float,
     private val dragCoordinateSpace: () -> LayoutCoordinates?,
     private val onDragStarted: NavigationTabMotion.(position: Offset) -> Unit,
-    private val onDragStopped: NavigationTabMotion.(position: Offset) -> Unit,
+    private val onDragStopped: NavigationTabMotion.(position: Offset, isTap: Boolean) -> Unit,
     private val onDragCancelled: NavigationTabMotion.() -> Unit,
     private val onDrag: NavigationTabMotion.(position: Offset, amount: Offset) -> Unit,
 ) {
@@ -77,36 +78,33 @@ internal class NavigationTabMotion(
     val isMoving: Boolean get() = !center.isSettled || !width.isSettled
 
     private var inputCoordinates: LayoutCoordinates? = null
-    val modifier: Modifier = Modifier
+    fun gestureModifier(highlight: InteractiveHighlight): Modifier = Modifier
         .onGloballyPositioned { inputCoordinates = it }
-        .pointerInput(this) {
+        .pointerInput(this, highlight) {
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitFirstDown()
                 val downPosition = inTabCoordinates(down.position)
-                var previousX = downPosition.x
                 isDragging = true
                 try {
+                    highlight.startPress(down.position)
                     press()
                     onDragStarted(downPosition)
-                    while (isDragging) {
-                        // The original finger owns the position and the release target.
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.changedToUpIgnoreConsumed()) {
-                            if (change.isConsumed) break
-                            isDragging = false
-                            onDragStopped(inTabCoordinates(change.position))
-                            release()
-                            break
-                        }
-                        if (change.position == change.previousPosition) continue
-                        if (change.isConsumed) break
-                        val position = inTabCoordinates(change.position)
-                        if (position.x != previousX) {
-                            onDrag(position, position - downPosition)
-                            previousX = position.x
-                        }
-                    }
+                    awaitHorizontalControlGesture(
+                        down = down,
+                        allowPointerHandoff = false,
+                        onTap = { up ->
+                            finishDrag(up.position, up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis)
+                        },
+                        onDrag = { _, position, _ ->
+                            if (isDragging) {
+                                val current = inTabCoordinates(position)
+                                onDrag(current, current - downPosition)
+                            }
+                        },
+                        onDragEnd = { _, position -> finishDrag(position, isTap = false) },
+                    )
                 } finally {
+                    highlight.endPress()
                     cancelDrag()
                 }
             }
@@ -118,6 +116,13 @@ internal class NavigationTabMotion(
         return if (source?.isAttached == true && destination?.isAttached == true) {
             destination.localPositionOf(source, position)
         } else position
+    }
+
+    private fun finishDrag(position: Offset, isTap: Boolean) {
+        if (!isDragging) return
+        isDragging = false
+        onDragStopped(inTabCoordinates(position), isTap)
+        release()
     }
 
     private fun cancelDrag() {

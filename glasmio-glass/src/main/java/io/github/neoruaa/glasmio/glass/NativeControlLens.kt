@@ -30,6 +30,7 @@ import io.github.neoruaa.glasmio.glass.render.optics.glassCornerRadii
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 
 /**
@@ -69,8 +70,14 @@ fun BackdropEffectScope.nativeControlLens(
     } * density
     // Source support covers the measured SmallVariant's unlift displacement (50 pt),
     // portal warp (17.5 pt) and Gaussian support. The output guard is independent.
+    // Non-small indicators (TabBarIndicator, SegmentedIndicator) use a much smaller 9 pt below
+    // warp and ~11 pt portal warp, so keeping a tight constant margin halves every plane FBO.
     // A known resting thumb only draws its body/shadow and never reads these planes.
-    if (!knownRestingThumb) padding = max(padding, 72.dp.toPx())
+    if (!knownRestingThumb) {
+        val requiredPadding = if (small) 72.dp.toPx()
+        else ceil(25.dp.toPx() + height / 19f * 1.6f * 2f + 12.dp.toPx())
+        padding = max(padding, requiredPadding)
+    }
     scope.auxiliaryBackdrop = liftedContent
     val base = IntSize(ceil(size.width + 2f * padding).toInt().coerceAtLeast(1),
         ceil(size.height + 2f * padding).toInt().coerceAtLeast(1))
@@ -90,14 +97,14 @@ fun BackdropEffectScope.nativeControlLens(
         ceil(base.height * blurScale).toInt().coerceAtLeast(1))
     val managed = scope.colorManagedNativeGlass
     val stagedBlur = producesBlur && (managed || scope.supportsNativeControlLensPlaneStages)
-    val fusedExtract = stagedBlur && tab && !small && !managed &&
+    val fusedExtract = stagedBlur && tab && !small &&
         scope.nativeGlassHardwareRendering && scope.supportsNativeControlLensConsumerSharing &&
         scope.supportsNativeControlLensPlaneStages && scope.supportsNativeGlassHardwareLinearSampling
     val producerStages = mutableListOf<RenderEffect>()
     val producer = if (stagedBlur) {
         val colorFunctions = if (managed) NativeControlProducerManagedColor else NativeControlProducerIdentityColor
         if (!fusedExtract) {
-            val linearExtract = !managed && scope.supportsNativeGlassHardwareLinearSampling
+            val linearExtract = scope.supportsNativeGlassHardwareLinearSampling
             val extractKey = "Glasmio.ControlLens.extractAtlas.$managed.warp=$small.linear=$linearExtract"
             val atlasExtract = obtainRuntimeShader(extractKey,
                 scope.cachedResource("$extractKey.source") {
@@ -144,59 +151,77 @@ fun BackdropEffectScope.nativeControlLens(
     } else if (producesBlur) nativeControlLensReferenceProducer(style, liftProgress) else null
     val precomposedScene = !fullyResting && !small
     val separateSceneOutput = precomposedScene && scope.supportsNativeControlLensPlaneStages
-    val sceneTop = base.height * 2 + blurredSize.height
+    val builtInConsumer = scope.supportsNativeControlLensConsumerSharing
+    val sampledTabConsumer = tab && separateSceneOutput && builtInConsumer
+    val blurPlaneHeight = if (producesBlur) blurredSize.height else 0
+    val sceneTop = base.height * 2 + blurPlaneHeight
     val sceneSize = IntSize(ceil(base.width / scope.samplingScale).toInt(),
         ceil(base.height / scope.samplingScale).toInt())
     val rects = if (knownRestingThumb) listOf(IntRect(0, 0, base.width, base.height)) else listOf(
         IntRect(0, 0, base.width, base.height), IntRect(0, base.height, base.width, base.height * 2),
-        IntRect(0, base.height * 2, blurredSize.width, sceneTop)) +
+        IntRect(0, base.height * 2, if (producesBlur) blurredSize.width else 0, sceneTop)) +
         if (precomposedScene) listOf(IntRect(0, sceneTop, sceneSize.width, sceneTop + sceneSize.height)) else emptyList()
     val stages = (producerStages.takeIf { it.isNotEmpty() } ?: listOfNotNull(producer)).toMutableList()
     val storageSize = if (knownRestingThumb) base else IntSize(
         if (precomposedScene) max(base.width, sceneSize.width) else base.width,
         sceneTop + if (precomposedScene) sceneSize.height else 0)
-    val corners = glassCornerRadii(shape, size, layoutDirection, this)
-    val fieldPlane = if (tab && !fullyResting && !small && separateSceneOutput &&
-        scope.supportsNativeControlLensConsumerSharing && scope.supportsNativeGlassHardwareLinearSampling &&
-        scope.nativeGlassHardwareRendering && !managed && scope.samplingScale == 1f) {
-        scope.nativeControlLensFieldPlane(shape, size, corners, density, padding, opticalProgress,
-            base, sceneTop, requireNotNull(rects.getOrNull(3)), storageSize)
+    val guard = ceil(25.dp.toPx() / scope.samplingScale)
+    val sceneSupportMargin = guard * scope.samplingScale + height / 19f * opticalProgress * 2f + 4f
+    val consumerPacking = if (sampledTabConsumer) {
+        val cropInset = if (scope.samplingScale == 1f) {
+            floor((padding - sceneSupportMargin).coerceAtLeast(0f)).toInt()
+                .coerceAtMost(minOf((base.width - 2) / 2, (base.height - 2) / 2).coerceAtLeast(0))
+        } else 0
+        val consumerBase = IntSize(base.width - cropInset * 2, base.height - cropInset * 2)
+        val consumerScene = if (cropInset > 0) consumerBase else sceneSize
+        val rawRect = IntRect(0, 0, consumerBase.width, consumerBase.height)
+        val sceneRect = IntRect(0, consumerBase.height, consumerScene.width, consumerBase.height + consumerScene.height)
+        NativeControlConsumerPacking(
+            baseSize = consumerBase,
+            cropInset = cropInset,
+            rawRect = rawRect,
+            sceneRect = sceneRect,
+            storageSize = IntSize(max(rawRect.right, sceneRect.right), sceneRect.bottom),
+        )
     } else null
-    val atlas = NativeGlassMipAtlas(base, fieldPlane?.consumerSize ?: storageSize, rects,
+    val corners = glassCornerRadii(shape, size, layoutDirection, this)
+    val atlas = NativeGlassMipAtlas(base, consumerPacking?.storageSize ?: storageSize, rects,
         producer, scope.colorManagedNativeGlass,
         producerStages = stages,
         controlBlurPlane = rects.getOrNull(2).takeIf { planeOnlyBlur && stagedBlur },
         controlScenePlane = rects.getOrNull(3).takeIf { separateSceneOutput },
-        controlFieldPlane = fieldPlane,
+        controlConsumerPacking = consumerPacking,
         controlUnwarpedBlurSource = fusedExtract,
         allowHardwareLinearSampling = scope.supportsNativeGlassHardwareLinearSampling)
-    val builtInConsumer = scope.supportsNativeControlLensConsumerSharing
-    val sampledTabConsumer = tab && separateSceneOutput && builtInConsumer
-    val sampledField = fieldPlane != null
-    val uniformRoundedTab = sampledTabConsumer && !sampledField && corners[0] > .000001f &&
+    // Both passes evaluate lens geometry in local pixels. HWUI color layers carry only colors.
+    val uniformRoundedTab = sampledTabConsumer && corners[0] > .000001f &&
         corners.all { it == corners[0] }
-    val lensKey = "Glasmio.ControlLens.${atlas.colorManaged}.$fullyResting.$small.$tab.$precomposedScene.layout=${atlas.samplingLayoutKey}.sampledScene=$sampledTabConsumer.field=$sampledField.uniformRounded=$uniformRoundedTab.restingThumb=$knownRestingThumb"
+    val lensKey = "Glasmio.ControlLens.${atlas.colorManaged}.$fullyResting.$small.$tab.$precomposedScene.layout=${atlas.samplingLayoutKey}.sampledScene=$sampledTabConsumer.uniformRounded=$uniformRoundedTab.restingThumb=$knownRestingThumb"
     val sourceKey = if (builtInConsumer) "$lensKey.builtin.source" else "$lensKey.source"
     val lensSource = scope.cachedResource(sourceKey) {
         if (builtInConsumer) {
             nativeBuiltInControlLensProgram(atlas.samplingFunctions, fullyResting, small, tab, precomposedScene, heldTab, knownRestingThumb,
-                sampledTabConsumer, sampledField, uniformRoundedTab)
-        } else nativeControlLensProgram(atlas.samplingFunctions, fullyResting, small, tab, precomposedScene)
+                sampledTabConsumer, uniformRoundedTab,
+                hardwareLinear = scope.supportsNativeGlassHardwareLinearSampling)
+        } else nativeControlLensProgram(atlas.samplingFunctions, fullyResting, small, tab, precomposedScene,
+            hardwareLinear = scope.supportsNativeGlassHardwareLinearSampling)
     }
     fun configureLens(shader: android.graphics.RuntimeShader, highlight: Boolean, scenePass: Boolean = false) {
-        atlas.configure(shader)
+        if (!scenePass && consumerPacking != null) {
+            consumerPacking.configure(shader)
+            shader.setFloatUniform("lensOrigin", padding - consumerPacking.cropInset, padding - consumerPacking.cropInset)
+        } else {
+            atlas.configure(shader)
+            shader.setFloatUniform("lensOrigin", padding, padding)
+        }
         shader.setFloatUniform("size", size.width, size.height)
         shader.setFloatUniform("cornerRadii", corners)
-        fieldPlane?.configure(shader, scenePass)
         if (scenePass && tab && builtInConsumer && separateSceneOutput) {
             // The consumer is bounded in physical pixels. Keep every possible color
             // sample, including the original seven chromatic rays and bilinear neighbors.
-            val guard = ceil(25.dp.toPx() / scope.samplingScale)
-            val margin = guard * scope.samplingScale + height / 19f * opticalProgress * 2f + 4f
-            shader.setFloatUniform("lensSceneSupport", padding - margin, padding - margin,
-                padding + size.width + margin, padding + size.height + margin)
+            shader.setFloatUniform("lensSceneSupport", padding - sceneSupportMargin, padding - sceneSupportMargin,
+                padding + size.width + sceneSupportMargin, padding + size.height + sceneSupportMargin)
         }
-        shader.setFloatUniform("lensOrigin", padding, padding)
         shader.setFloatUniform("lensDensity", density)
         shader.setFloatUniform("lensScale", scope.samplingScale)
         shader.setFloatUniform("lensSmall", if (small) 1f else 0f)
@@ -226,21 +251,22 @@ fun BackdropEffectScope.nativeControlLens(
             NativeControlLensShadowFillCache()
         }.resolve(if (tint.isSpecified) tint else Color.Black) else NativeControlLensBlackShadow
         shader.setFloatUniform("lensShadowColor", shadowColor)
-        val idleMatrix = if (isDark) NativeTabIdleDark else NativeTabIdleLight
-        for (row in 0..2) shader.setFloatUniform("lensIdleRow$row", idleMatrix.copyOfRange(row * 4, row * 4 + 4))
+        val idleRows = if (isDark) NativeTabIdleDarkRows else NativeTabIdleLightRows
+        for (row in 0..2) shader.setFloatUniform("lensIdleRow$row", idleRows[row])
         if (highlight) NativeVibrantColorMatrix.RegularHighlight.configure(shader::setFloatUniform)
     }
     if (precomposedScene) {
-        val sceneKey = if (separateSceneOutput) "Glasmio.ControlLens.scenePlane.${atlas.colorManaged}.$small.$tab.layout=${atlas.samplingLayoutKey}.field=$sampledField.uniformRounded=$uniformRoundedTab.bounded=${tab && builtInConsumer}"
+        val sceneKey = if (separateSceneOutput) "Glasmio.ControlLens.scenePlane.${atlas.colorManaged}.$small.$tab.layout=${atlas.samplingLayoutKey}.uniformRounded=$uniformRoundedTab.bounded=${tab && builtInConsumer}"
             else "Glasmio.ControlLens.scene.${atlas.colorManaged}.layout=${atlas.samplingLayoutKey}"
         val sceneShader = obtainRuntimeShader(sceneKey,
             scope.cachedResource("$sceneKey.source") {
-                if (separateSceneOutput) nativeControlScenePlaneProgram(atlas.samplingFunctions, heldTab, style, sampledField,
-                    tab && builtInConsumer, uniformRoundedTab)
+                if (separateSceneOutput) nativeControlScenePlaneProgram(atlas.samplingFunctions, heldTab, style,
+                    tab && builtInConsumer, uniformRoundedTab,
+                    hardwareLinear = scope.supportsNativeGlassHardwareLinearSampling)
                 else GlassSdfShader +
                     atlas.samplingFunctions + NativeGlassRefractionFunctions + NativeGlassEdgeFunctions +
                     NativeControlDisplacementFunctions +
-                    (if (heldTab) NativeControlHeldTabSceneFunctions else NativeControlLensSceneFunctions) +
+                    nativeControlSceneFunctions(heldTab, scope.supportsNativeGlassHardwareLinearSampling) +
                     NativeControlSceneAtlasMain
             }).asAndroidRuntimeShader()
         configureLens(sceneShader, highlight = false, scenePass = true)
@@ -251,7 +277,6 @@ fun BackdropEffectScope.nativeControlLens(
     fun snapshotConsumer(shader: android.graphics.RuntimeShader): RenderEffect {
         configureLens(shader, highlight = !fullyResting)
         scope.materializeNativeGlassAtlas(atlas)
-        val guard = ceil(25.dp.toPx() / scope.samplingScale)
         scope.materialOutputOrigin = Offset(guard, guard)
         scope.materialOutputSize = IntSize(ceil(scope.fullSize.width + guard * 2f).toInt(), ceil(scope.fullSize.height + guard * 2f).toInt())
         scope.nativeMaterialCompleted = true
@@ -270,18 +295,19 @@ internal fun nativeControlScenePlaneProgram(
     samplingFunctions: String,
     heldTab: Boolean = false,
     style: NativeControlLensStyle? = null,
-    sampledField: Boolean = false,
     boundedTab: Boolean = false,
     uniformRoundedTab: Boolean = false,
+    hardwareLinear: Boolean = false,
 ): String {
     val sceneFunctions = if (style == null) {
-        if (heldTab) NativeControlHeldTabSceneFunctions else NativeControlLensSceneFunctions
+        nativeControlSceneFunctions(heldTab, hardwareLinear)
     } else nativeControlStyleSceneFunctions(
         style == NativeControlLensStyle.SwitchThumb || style == NativeControlLensStyle.SliderThumb,
         style == NativeControlLensStyle.TabBarIndicator,
         heldTab,
+        hardwareLinear,
     )
-    return nativeControlLensGeometryFunctions(samplingFunctions, sampledField, uniformRoundedTab) +
+    return nativeControlLensGeometryFunctions(samplingFunctions, uniformRoundedTab) +
         NativeGlassRefractionFunctions + NativeGlassEdgeFunctions +
         NativeControlDisplacementFunctions + sceneFunctions +
         (if (boundedTab) NativeControlBoundedScenePlaneMain else NativeControlScenePlaneMain)
@@ -389,15 +415,17 @@ internal fun nativeControlLensProgram(
     small: Boolean,
     tab: Boolean,
     precomposedScene: Boolean = false,
+    hardwareLinear: Boolean = false,
 ): String {
     val scene = if (fullyResting) {
         // UIKit's unlift endpoint has no background/foreground optical transfer.
         // Make that a program boundary rather than asking the GPU to compile both paths.
-        NativeGlassEdgeFunctions + NativeControlLensUniforms + NativeControlRestingFunctions +
+        NativeGlassEdgeFunctions + NativeControlLensUniforms + nativeControlRestingFunctions(hardwareLinear) +
             nativeControlRestingMain(tab)
     } else {
         NativeGlassRefractionFunctions + NativeGlassEdgeFunctions + NativeCasdfHighlightMaskFunctions +
-            NativeVibrantColorMatrixFunctions + NativeControlDisplacementFunctions + NativeControlLensSceneFunctions +
+            NativeVibrantColorMatrixFunctions + NativeControlDisplacementFunctions +
+            nativeControlSceneFunctions(heldTab = false, hardwareLinear = hardwareLinear) +
             if (small) NativeControlSmallForegroundFunctions + NativeControlSmallLensMain
             else (if (precomposedScene) NativeControlPrecomposedSource else NativeControlAnalyticSource) +
                 NativeControlForegroundFunctions + NativeControlLensMain
@@ -415,34 +443,31 @@ private fun nativeBuiltInControlLensProgram(
     heldTab: Boolean,
     knownRestingThumb: Boolean,
     sampledSceneConsumer: Boolean = false,
-    sampledField: Boolean = false,
     uniformRoundedTab: Boolean = false,
+    hardwareLinear: Boolean = false,
 ): String {
     if (knownRestingThumb) {
         // A resting switch or slider without lifted content draws only its body and shadow.
         return GlassSdfShader + samplingFunctions + NativeGlassEdgeFunctions + NativeControlLensUniforms +
-            NativeControlRestingBody + NativeControlRestingShadow + nativeControlRestingMain(tab = false)
+            nativeControlRestingBody(hardwareLinear) + NativeControlRestingShadow + nativeControlRestingMain(tab = false)
     }
-    if (fullyResting) return nativeControlLensProgram(samplingFunctions, true, small, tab, precomposedScene)
+    if (fullyResting) return nativeControlLensProgram(samplingFunctions, true, small, tab, precomposedScene, hardwareLinear)
     if (sampledSceneConsumer) {
-        return nativeControlLensGeometryFunctions(samplingFunctions, sampledField, uniformRoundedTab) + NativeGlassEdgeFunctions + NativeCasdfHighlightMaskFunctions +
+        return nativeControlLensGeometryFunctions(samplingFunctions, uniformRoundedTab) + NativeGlassEdgeFunctions + NativeCasdfHighlightMaskFunctions +
             NativeVibrantColorMatrixFunctions + NativeControlSampledSceneFunctions + NativeControlPrecomposedSource +
             NativeControlTabForegroundFunctions + NativeControlSampledSceneMain
     }
     val scene = NativeGlassRefractionFunctions + NativeGlassEdgeFunctions + NativeCasdfHighlightMaskFunctions +
         NativeVibrantColorMatrixFunctions + NativeControlDisplacementFunctions +
-        nativeControlStyleSceneFunctions(small, tab, heldTab) +
+        nativeControlStyleSceneFunctions(small, tab, heldTab, hardwareLinear) +
         if (small) NativeControlSmallForegroundFunctions + NativeControlBuiltInSmallLensMain
         else (if (precomposedScene) NativeControlPrecomposedSource else NativeControlAnalyticSource) +
             NativeControlForegroundFunctions + NativeControlBuiltInLensMain
-    return nativeControlLensGeometryFunctions(samplingFunctions, sampledField, uniformRoundedTab) + scene
+    return nativeControlLensGeometryFunctions(samplingFunctions, uniformRoundedTab) + scene
 }
 
-private fun nativeControlLensGeometryFunctions(samplingFunctions: String, sampledField: Boolean, uniformRoundedTab: Boolean): String = when {
-    sampledField -> NativeControlLensFieldUniforms + samplingFunctions + NativeControlLensFieldSamplingFunctions
-    uniformRoundedTab -> NativeControlUniformRoundedField + samplingFunctions
-    else -> GlassSdfShader + samplingFunctions
-}
+private fun nativeControlLensGeometryFunctions(samplingFunctions: String, uniformRoundedTab: Boolean): String =
+    (if (uniformRoundedTab) NativeControlUniformRoundedField else GlassSdfShader) + samplingFunctions
 
 private val NativeControlLensBlackShadow = FloatArray(3)
 
@@ -497,15 +522,15 @@ internal fun nativeControlLensShadowFill(
     return output
 }
 
-private val NativeTabIdleLight = floatArrayOf(
-    1.1850999594f, -.0502000004f, -.0049999999f, -.1999999881f,
-    -.0148999998f, 1.1498999596f, -.0050999997f, -.1999999881f,
-    -.0148999998f, -.0499999970f, 1.1948999166f, -.1999999881f,
+private val NativeTabIdleLightRows = arrayOf(
+    floatArrayOf(1.1850999594f, -.0502000004f, -.0049999999f, -.1999999881f),
+    floatArrayOf(-.0148999998f, 1.1498999596f, -.0050999997f, -.1999999881f),
+    floatArrayOf(-.0148999998f, -.0499999970f, 1.1948999166f, -.1999999881f),
 )
-private val NativeTabIdleDark = floatArrayOf(
-    1.1297999620f, -.2360999882f, -.0236999989f, -.0700000003f,
-    -.0700999945f, .9639999866f, -.0237999987f, -.0700000003f,
-    -.0701999962f, -.2360000014f, 1.1761999130f, -.0700000003f,
+private val NativeTabIdleDarkRows = arrayOf(
+    floatArrayOf(1.1297999620f, -.2360999882f, -.0236999989f, -.0700000003f),
+    floatArrayOf(-.0700999945f, .9639999866f, -.0237999987f, -.0700000003f),
+    floatArrayOf(-.0701999962f, -.2360000014f, 1.1761999130f, -.0700000003f),
 )
 
 /** Role structure removes unreachable geometry; identity channels use the owned linear sampler. */
@@ -726,6 +751,10 @@ float nativeControlCoverage(float3 field) {
 }
 """
 
+private const val NativeControlHardwareLinearCorner = """    return nativeAtlasDecode(float4(content.eval(rect.xy + pixel + .5)));
+}
+"""
+
 private const val NativeControlLensScenePrefix = NativeControlCompositionFunctions + """
 float4 nativeControlNatural(float2 p, bool blurred) {
     if (!blurred || lensHasBlur < .5) return nativeAtlasBilinear(lensOrigin + p, 0);
@@ -736,6 +765,24 @@ float4 nativeControlNatural(float2 p, bool blurred) {
     float2 index = floor(pixel);
     float2 fraction = pixel - index;
 """ + NativeControlBilinearCorners + """
+float4 nativeControlMap(float3 field, float height) {
+    return nativeControlDisplacementMapForRaster(float4(field, 1.0), max(height, .000001), 1.0,
+        0.0, 0.0, float2(1.0, 0.0), lensScale);
+}
+float4 nativeControlPortal(float2 p, float3 field) {
+    if (lensHasContent < .5) return float4(0.0);
+    float4 map = nativeControlMap(field, 11.2 * lensDensity);
+    float2 q = p + map.rg * (-17.5 * lensDensity * lensMaterialProgress);
+    return nativeAtlasBilinear(lensOrigin + q, 1) * map.b;
+}
+"""
+
+private const val NativeControlLensScenePrefixLinear = NativeControlCompositionFunctions + """
+float4 nativeControlNatural(float2 p, bool blurred) {
+    if (!blurred || lensHasBlur < .5) return nativeAtlasBilinear(lensOrigin + p, 0);
+    float4 rect = nativeAtlasRect(2);
+    float2 pixel = clamp((lensOrigin + p) * lensBlurScale - .5, float2(0.0), rect.zw - 1.0);
+""" + NativeControlHardwareLinearCorner + """
 float4 nativeControlMap(float3 field, float height) {
     return nativeControlDisplacementMapForRaster(float4(field, 1.0), max(height, .000001), 1.0,
         0.0, 0.0, float2(1.0, 0.0), lensScale);
@@ -801,11 +848,16 @@ float4 nativeControlBackgroundMasks(float2 p, float3 f) {
     float strip = nativeHighlightStrip(-(f.x - (2.0 / 3.0) * lensDensity), lensDensity, .75, aa);
     float key = strip * (nativeHighlightAngular(f.y, lensKeyThreshold) + nativeHighlightAngular(-f.y, lensKeyThreshold))
         * lensMaterialOpacity;
-    float shifted = glassDistance(p - float2(0.0, 8.0 * lensDensity));
-    float ring = clamp(nativeGaussianTail(shifted / (3.0 * lensDensity) * .7071067811865476)
-        - nativeGaussianTail((shifted + 4.0 * lensDensity) / (3.0 * lensDensity) * .7071067811865476), 0.0, 1.0) * lensRingOpacity;
-    float shadowD = glassDistance(p - float2(0.0, 7.0 * lensDensity));
-    float shadow = nativeGaussianTail(shadowD / (8.0 * lensDensity)) * lensShadowOpacity;
+    float ring = 0.0, shadow = 0.0;
+    for (int i = 0; i < 2; ++i) {
+        float d = glassDistance(p - float2(0.0, (i == 0 ? 8.0 : 7.0) * lensDensity));
+        if (i == 0) {
+            ring = clamp(nativeGaussianTail(d / (3.0 * lensDensity) * .7071067811865476)
+                - nativeGaussianTail((d + 4.0 * lensDensity) / (3.0 * lensDensity) * .7071067811865476), 0.0, 1.0) * lensRingOpacity;
+        } else {
+            shadow = nativeGaussianTail(d / (8.0 * lensDensity)) * lensShadowOpacity;
+        }
+    }
     return float4(coverage, key, ring, shadow);
 }
 float4 nativeControlBackground(float2 p, out float3 field, out float4 source, out float4 originalRaw) {
@@ -890,8 +942,24 @@ private const val NativeControlLensSceneFunctions =
     NativeControlLensScenePrefix + NativeControlBelowFunctions + NativeControlLensSceneSuffix
 private const val NativeControlHeldTabSceneFunctions =
     NativeControlLensScenePrefix + NativeControlHeldTabBelowFunctions + NativeControlLensSceneSuffix
+private const val NativeControlLensSceneFunctionsLinear =
+    NativeControlLensScenePrefixLinear + NativeControlBelowFunctions + NativeControlLensSceneSuffix
+private const val NativeControlHeldTabSceneFunctionsLinear =
+    NativeControlLensScenePrefixLinear + NativeControlHeldTabBelowFunctions + NativeControlLensSceneSuffix
 
-private fun nativeControlStyleSceneFunctions(small: Boolean, tab: Boolean, heldTab: Boolean): String {
+private fun nativeControlSceneFunctions(heldTab: Boolean, hardwareLinear: Boolean): String = when {
+    heldTab && hardwareLinear -> NativeControlHeldTabSceneFunctionsLinear
+    heldTab -> NativeControlHeldTabSceneFunctions
+    hardwareLinear -> NativeControlLensSceneFunctionsLinear
+    else -> NativeControlLensSceneFunctions
+}
+
+private fun nativeControlStyleSceneFunctions(
+    small: Boolean,
+    tab: Boolean,
+    heldTab: Boolean,
+    hardwareLinear: Boolean = false,
+): String {
     val below = if (tab && !small) {
         // Active Tab states share one program. The held endpoint retains its exact
         // zero-body transfer without sampling the blur plane omitted by its producer.
@@ -899,7 +967,8 @@ private fun nativeControlStyleSceneFunctions(small: Boolean, tab: Boolean, heldT
             "    if (lensRest == 0.0) return nativeControlOver(float4(0.0), natural);\n" +
                 "    float coverage = nativeControlCoverage(field);")
     } else if (heldTab) NativeControlHeldTabBelowFunctions else NativeControlBelowFunctions
-    return NativeControlLensScenePrefix + (below + NativeControlLensSceneSuffix)
+    val prefix = if (hardwareLinear) NativeControlLensScenePrefixLinear else NativeControlLensScenePrefix
+    return prefix + (below + NativeControlLensSceneSuffix)
         .replace("lensSmall", if (small) "1.0" else "0.0")
         .replace("lensTab", if (tab) "1.0" else "0.0")
 }
@@ -914,16 +983,22 @@ float4 nativeControlForegroundSource(float2 p) { return nativeAtlasBilinear(lens
 
 private const val NativeControlSampledSceneFunctions = NativeControlCompositionFunctions + """
 float nativeControlBackgroundAlpha(float2 p, float3 f) {
-    float aa = max((abs(f.y) + abs(f.z)) * lensScale, .0001);
     float coverage = nativeControlCoverage(f);
+    if (coverage >= 1.0) return 1.0;
+    float aa = max((abs(f.y) + abs(f.z)) * lensScale, .0001);
     float strip = nativeHighlightStrip(-(f.x - (2.0 / 3.0) * lensDensity), lensDensity, .75, aa);
     float key = strip * (nativeHighlightAngular(f.y, lensKeyThreshold) + nativeHighlightAngular(-f.y, lensKeyThreshold))
         * lensMaterialOpacity;
-    float shifted = glassDistance(p - float2(0.0, 8.0 * lensDensity));
-    float ring = clamp(nativeGaussianTail(shifted / (3.0 * lensDensity) * .7071067811865476)
-        - nativeGaussianTail((shifted + 4.0 * lensDensity) / (3.0 * lensDensity) * .7071067811865476), 0.0, 1.0) * lensRingOpacity;
-    float shadowD = glassDistance(p - float2(0.0, 7.0 * lensDensity));
-    float shadow = nativeGaussianTail(shadowD / (8.0 * lensDensity)) * lensShadowOpacity;
+    float ring = 0.0, shadow = 0.0;
+    for (int i = 0; i < 2; ++i) {
+        float d = glassDistance(p - float2(0.0, (i == 0 ? 8.0 : 7.0) * lensDensity));
+        if (i == 0) {
+            ring = clamp(nativeGaussianTail(d / (3.0 * lensDensity) * .7071067811865476)
+                - nativeGaussianTail((d + 4.0 * lensDensity) / (3.0 * lensDensity) * .7071067811865476), 0.0, 1.0) * lensRingOpacity;
+        } else {
+            shadow = nativeGaussianTail(d / (8.0 * lensDensity)) * lensShadowOpacity;
+        }
+    }
     if (coverage <= 0.0 && key <= .000001 && ring <= .000001 && shadow <= .000001) return 0.0;
     // An opaque captured source keeps below.a=1, so identity capture leaves this
     // geometric alpha unchanged. Transparent sources recover alpha from the scene.
@@ -1038,9 +1113,18 @@ half4 main(float2 coordinate) {
     float2 p = (coordinate - lensOutputOrigin) * lensScale;
     float3 f = glassField(p, 0.0);
     float4 source = nativeAtlasBilinear(lensOrigin + p, 0);
-    float backgroundAlpha = source.a >= 1.0 ? nativeControlBackgroundAlpha(p, f) : 0.0;
-    if (source.a >= 1.0 && max(backgroundAlpha, nativeControlCoverage(f)) <= .000001 && lensSliderShadow <= 0.0)
-        return half4(0.0);
+    float backgroundAlpha = nativeControlBackgroundAlpha(p, f);
+    if (backgroundAlpha <= .000001) {
+        if (source.a >= 1.0) return half4(0.0);
+        // Outside the face, the portal's displacement follows the boundary normal.
+        // During a partial lift its displaced sample can still reach inside the lens.
+        // Retain the scene's bilinear footprint around both boundaries. Farther out,
+        // a difference between resampled scene and source alpha is not lens coverage.
+        // One texel diagonal for interpolation plus half a diagonal for coverage AA.
+        float footprint = 1.5 * sqrt(2.0) * lensScale;
+        if (f.x > footprint && (lensMaterialOpacity >= 1.0 ||
+            glassDistance(p + f.yz * lensPortal.y) > footprint)) return half4(0.0);
+    }
     float4 actual = nativeControlForegroundSource(p);
 """
 
@@ -1096,6 +1180,27 @@ float4 nativeControlResting(float2 p, bool tab) {
     float4 result = float4(body.rgb * body.a, body.a) * coverage;
 """
 
+private const val NativeControlRestingBodyLinear = """
+float4 nativeControlOver(float4 source, float4 destination) {
+    return source + destination * (1.0 - source.a);
+}
+float4 nativeControlRestingBlur(float2 p) {
+    if (lensHasBlur < .5) return nativeAtlasBilinear(lensOrigin + p, 0);
+    float4 rect = nativeAtlasRect(2);
+    float2 pixel = clamp((lensOrigin + p) * lensBlurScale - .5, float2(0.0), rect.zw - 1.0);
+""" + NativeControlHardwareLinearCorner + """
+float4 nativeControlResting(float2 p, bool tab) {
+    float3 field = glassField(p, 0.0);
+    float coverage = nativeGlassShapeCoverage(float3(field.x / lensScale, field.yz), 1.0);
+    float4 body = lensRestColor;
+    if (tab) {
+        float4 sampled = nativeControlRestingBlur(p);
+        float4 straight = float4(sampled.rgb / max(sampled.a, .000001), 1.0);
+        body = float4(dot(lensIdleRow0, straight), dot(lensIdleRow1, straight), dot(lensIdleRow2, straight), 1.0);
+    }
+    float4 result = float4(body.rgb * body.a, body.a) * coverage;
+"""
+
 private const val NativeControlRestingSelection = """    if (lensHasContent > .5 && coverage > 0.0) {
         float4 selected = nativeAtlasBilinear(lensOrigin + p, 1) * coverage;
         result = nativeControlOver(selected, result);
@@ -1113,6 +1218,14 @@ private const val NativeControlRestingShadow = """    if (lensSliderShadow > 0.0
 
 private const val NativeControlRestingFunctions =
     NativeControlRestingBody + NativeControlRestingSelection + NativeControlRestingShadow
+private const val NativeControlRestingFunctionsLinear =
+    NativeControlRestingBodyLinear + NativeControlRestingSelection + NativeControlRestingShadow
+
+private fun nativeControlRestingBody(hardwareLinear: Boolean): String =
+    if (hardwareLinear) NativeControlRestingBodyLinear else NativeControlRestingBody
+
+private fun nativeControlRestingFunctions(hardwareLinear: Boolean): String =
+    if (hardwareLinear) NativeControlRestingFunctionsLinear else NativeControlRestingFunctions
 
 private fun nativeControlRestingMain(tab: Boolean): String = """
 uniform float2 lensOutputOrigin;

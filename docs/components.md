@@ -21,7 +21,7 @@ Glasmio uses state-hoisted Compose APIs: pass a value and handle its change call
 | Anchored help and content | `GlasmioTooltip`, `GlasmioPopover` |
 | Alerts | `GlasmioAlertDialog`, `GlasmioAlertButtonSpec`, `GlasmioAlertButtonRole`, `GlasmioAlertButtonLayout`, `GlasmioAlertSurface`, `GlasmioAlertButton`, `GlasmioAlertFieldGroup`, `GlasmioAlertTextField` |
 | Sheets and overlays | `GlasmioBottomSheet`, `GlasmioSheetSurface`, `GlasmioActionSheet`, `GlasmioActionSheetContent`, `GlasmioModalOverlay` |
-| Pages | `GlasmioNavigationScaffold`, `GlasmioPageBody`, `GlasmioPageTitle`, `GlasmioScaffold`, `GlasmioListPage`, `GlasmioPinnedListPage`, `GlasmioPinnedPage`, `rememberGlasmioGridCollapseProgress`, `GlasmioOverscrollHost`, `GlasmioPullToRefreshBox`, `Modifier.pullToRefreshRebound`, `rememberGlasmioAppBarScrollBehavior` |
+| Pages | `GlasmioNavigationScaffold`, `GlasmioPageBody`, `GlasmioPageTitle`, `GlasmioScaffold`, `GlasmioListPage`, `GlasmioVerticalScrollBar`, `GlasmioPinnedListPage`, `GlasmioPinnedPage`, `rememberGlasmioGridCollapseProgress`, `GlasmioOverscrollHost`, `GlasmioPullToRefreshBox`, `GlasmioProgressIndicator`, `Modifier.pullToRefreshRebound`, `rememberGlasmioAppBarScrollBehavior` |
 | Floating search | `GlasmioFloatingSearch`, `GlasmioFloatingSearchButton` |
 | Sheet motion | `GlasmioSheetState`, `rememberGlasmioSheetState`, `GlasmioSheetValue`; custom player containers retain `GlasmioBottomSheetState` and `GlasmioSheetDefaults` |
 | Preferences | `GlasmioPreferenceEntry`, `GlasmioSwitchPreference`, `GlasmioEditTextPreference`, `GlasmioListPreference`, `GlasmioEnumListPreference`, `GlasmioPreferenceGroupTitle` |
@@ -61,18 +61,26 @@ See [message balloon geometry](ios-message-bubbles.md) for native implementation
 
 ## SF Symbols catalog
 
-`SfSymbolCatalog` contains the complete official name-to-codepoint table (7,151 names)
-and 936 resolved legacy aliases. Regenerate it with `python3 scripts/generate_sf_symbol_catalog.py`;
-`--check-generated` verifies deterministic output against the installed official SF Symbols CLI.
-The generated table uses bounded initialization chunks rather than one oversized JVM method.
+Both `SfIcon` overloads use the public static SFCompose catalog. The published AAR
+includes all nine weights, three optical scales, and public localized variants.
+Callers can pass names at runtime without an app plugin. Apps can still supply an
+SF Pro Typeface for their original ink measurements and fallback glyphs, and a
+`GlasmioIconResolver` for custom vectors.
 
-Fonts remain host-owned. SF Pro 22.0d4e4 covers this catalog; earlier versions may omit newer
-glyphs. `SfIcon` checks coverage lazily and caches it by Typeface, falling back to the host
-icon resolver when a supplied font lacks a glyph.
+The compatibility table has 7,151 SF Pro names and 936 legacy aliases. Regenerate it
+with `python3 scripts/generate_sf_symbol_catalog.py` and check it with `--check-generated`.
+
+Source builds run the catalog packager with Python 3. Maven consumers receive the assets in the AAR.
+For a source dependency, set `glasmio.sfcompose.sourceRoots=app/src/main` in the
+host's `gradle.properties` to package the names in the library and selected host
+Kotlin, Java, and XML sources. Separate multiple roots with the platform path
+separator. Add names constructed at runtime to `glasmio.sfcompose.keep` as a
+comma-separated list, or omit source selection to include the entire public catalog.
+The Demo builds a selection from the component and sample sources.
 
 ## Example host
 
-The examples below share this host and imports. Copy them into an Android Compose source file and call the desired screen from `setContent`. Install `GlasmioIconProvider` above these screens to use the application's SF symbol font globally.
+The examples below share this host and imports. Copy them into an Android Compose source file and call the desired screen from `setContent`. Install `GlasmioIconProvider` above these screens if the application supplies a symbol font or custom resolver.
 
 ```kotlin
 import androidx.compose.foundation.background
@@ -269,6 +277,8 @@ with `true` around any surface that must always retain its existing safe-area be
 
 `GlasmioPinnedListPage` owns a collapsing large title and its fixed toolbar. Its content uses `LazyListScope`, so item keys and lazy content remain under application control. The page owns its top inset; `bottomPadding` can include the space occupied by an application bottom bar.
 
+Both `GlasmioListPage` and `GlasmioPinnedListPage` display a draggable indicator while scrolling. Drag its thumb to move through a long list. For a custom vertical list, grid or column, pass its state to `GlasmioPageBody(scrollBarState = state, …)` or `GlasmioPinnedPage(scrollBarState = state, …)`. For a standalone scrollable, overlay `GlasmioVerticalScrollBar(state, Modifier.align(Alignment.CenterEnd))` in its bounding `Box`. Use `trackPadding` to clear fixed bars and `reverseScrolling = true` for a reversed `ScrollState`. Lazy lists and grids supply their own direction.
+
 The large title collapses on a breakpoint rather than tracking the finger: it expands below `collapseExitBreakpoint` (24 dp by default) and collapses once the list passes `collapseEnterBreakpoint` (56 dp by default), playing one spring between the two states. The gap between the thresholds is hysteresis, so a scroll resting near the boundary cannot retrigger the motion. The top bar material stays continuous and still fades with the scroll offset.
 
 ```kotlin
@@ -302,7 +312,9 @@ For independently measured bars, use `GlasmioScaffold` and pass its `PaddingValu
 
 Wrap a vertically scrollable child in `GlasmioPullToRefreshBox`. Set `isRefreshing` to true in `onRefresh` when accepting a pull, then reset it when the work completes. The control reveals the bold `progress.indicator` glyph from the host symbol font and rotates it while the request is active. With a fixed toolbar, pass its top content inset as `indicatorPadding` and apply the page content padding to the scrollable child as usual.
 
-The sample's Lists page demonstrates the control in a lazy list and an adaptive grid. The pull gesture and toolbar button share the same refresh callback. `Modifier.pullToRefreshRebound` is available for callers that provide their own refresh indicator and want the body to return immediately after release.
+Use `GlasmioProgressIndicator` for standalone loading states. It starts in the same eight-step rotation and accepts a custom size and color.
+
+The sample's Lists page demonstrates the pull gesture in a lazy list and an adaptive grid. The pull gesture and toolbar button share the same refresh callback. `Modifier.pullToRefreshRebound` is available for callers that provide their own refresh indicator and want the body to return immediately after release.
 
 Preferences present values and report edits. The host chooses DataStore, database, network, or in-memory storage. Disable a row's content without dimming its separator. Set `showTopSeparator = false` on the first preference row in a group.
 

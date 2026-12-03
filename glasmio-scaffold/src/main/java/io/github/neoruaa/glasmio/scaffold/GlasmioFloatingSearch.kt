@@ -294,10 +294,9 @@ private fun BoxScope.SearchBarLayer(
             it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite()
     }
     Box(Modifier.align(if (topAligned) Alignment.TopCenter else Alignment.BottomCenter).fillMaxWidth()
-        .glasmioAdaptiveContent().padding(toolbarPadding)) {
+        .padding(glasmioHorizontalContentPadding(PaddingValues(horizontal = 8.dp))).padding(toolbarPadding)) {
         Box(
             Modifier.align(Alignment.BottomEnd)
-                .padding(horizontal = 8.dp)
                 .onGloballyPositioned { toolbarOriginInWindow = it.positionInWindow() }
                 .graphicsLayer { alpha = value.coerceIn(0f, 1f) }
                 .layout { measurable, constraints ->
@@ -356,6 +355,26 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
     compactSize: Dp = CompactBottomControlSize,
     backdrop: Backdrop = LocalGlassBackdrop.current,
     onItemBoundsChanged: ((T, Rect) -> Unit)? = null,
+) = GlasmioNavigationBarWithTrailingItem(
+    items, trailingItem, selectedKey, onSelected, onReselect = null, onExpand, compactProgress,
+    modifier, detachTrailingItem, compactSize, backdrop, onItemBoundsChanged,
+)
+
+/** [onReselect] observes a tap on the already selected navigation tab. */
+@Composable
+fun <T> GlasmioNavigationBarWithTrailingItem(
+    items: List<GlasmioTabItem<T>>,
+    trailingItem: GlasmioTabItem<T>,
+    selectedKey: T,
+    onSelected: (T) -> Unit,
+    onReselect: ((T) -> Unit)?,
+    onExpand: () -> Unit,
+    compactProgress: State<Float>,
+    modifier: Modifier = Modifier,
+    detachTrailingItem: Boolean = true,
+    compactSize: Dp = CompactBottomControlSize,
+    backdrop: Backdrop = LocalGlassBackdrop.current,
+    onItemBoundsChanged: ((T, Rect) -> Unit)? = null,
 ) {
     require(items.isNotEmpty()) { "At least one main navigation item is required." }
     require(items.none { it.key == trailingItem.key }) { "The trailing item key must be unique." }
@@ -384,6 +403,7 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
                     items = mainItems,
                     selectedKey = selectedKey,
                     onSelected = onSelected,
+                    onReselect = onReselect,
                     onExpand = onExpand,
                     compactProgress = compactProgress,
                     compactSize = compactSize,
@@ -418,7 +438,7 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
                             contentDescription = trailingItem.contentDescription,
                             tint = LocalGlassColors.current.let { if (trailingItem.key == selectedKey) it.accent else it.content },
                             size = CompactBottomControlIconSize,
-                            fontSize = 18.sp,
+                            fontSize = 16.sp,
                             weight = FontWeight.Medium,
                             fontFeatureSettings = "'ss16' 1",
                             fitGlyphToBounds = false,
@@ -477,7 +497,7 @@ fun GlasmioFloatingSearchButton(
             contentDescription = contentDescription,
             tint = LocalGlassColors.current.content,
             size = CompactBottomControlIconSize,
-            fontSize = 18.sp,
+            fontSize = 16.sp,
             weight = FontWeight.Medium,
             fontFeatureSettings = "'ss16' 1",
             fitGlyphToBounds = false,
