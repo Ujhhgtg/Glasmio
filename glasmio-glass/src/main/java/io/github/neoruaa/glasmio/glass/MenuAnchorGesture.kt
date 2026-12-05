@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -26,18 +27,28 @@ import androidx.compose.ui.unit.dp
 class GlasmioMenuDragSelection internal constructor() {
     private var owner: Any? = null
 
+    var session: Int by mutableIntStateOf(0)
+        private set
+
     var origin: Offset? by mutableStateOf(null)
         private set
 
     var position: Offset? by mutableStateOf(null)
         private set
 
+    var sourcePanel: Any? by mutableStateOf(null)
+        private set
+
+    val isPanelOrigin: Boolean get() = sourcePanel != null
+
     var onRelease: ((Offset) -> Unit)? = null
 
-    fun acquire(token: Any, origin: Offset): Boolean {
+    fun acquire(token: Any, origin: Offset, sourcePanel: Any? = null): Boolean {
         if (owner != null) return false
         owner = token
+        session++
         this.origin = origin
+        this.sourcePanel = sourcePanel
         return true
     }
 
@@ -52,6 +63,7 @@ class GlasmioMenuDragSelection internal constructor() {
         val wasDragging = this.position != null
         this.position = null
         origin = null
+        sourcePanel = null
         if (wasDragging && position != null) onRelease?.invoke(position)
     }
 }

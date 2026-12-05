@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,11 +20,15 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
@@ -59,9 +62,11 @@ fun GlasmioMessageContextMenu(
 ) {
     require(actions.none { it.children.isNotEmpty() }) { "Message context actions must be flat; open a cascading menu from an action callback." }
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val tailOnRight = outgoing == (LocalLayoutDirection.current == LayoutDirection.Ltr)
     val colors = LocalGlassColors.current
     val currentExpandedChange by rememberUpdatedState(onExpandedChange)
+    val menuAnchor = rememberGlasmioMenuAnchorState()
     val sourceLayer = rememberGraphicsLayer()
     var source by remember { mutableStateOf<MessageSource?>(null) }
     var session by remember { mutableStateOf<MessageSource?>(null) }
@@ -118,9 +123,20 @@ fun GlasmioMessageContextMenu(
         }
     }
     Box(modifier
-        .combinedClickable(interactionSource = null, indication = null, onClick = {}, onLongClick = {
-            if (!alive && source != null) currentExpandedChange(true)
-        })
+        .glasmioMenuGesture(menuAnchor) {
+            if (!alive && source != null) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                currentExpandedChange(true)
+            }
+        }
+        .semantics {
+            onLongClick {
+                if (!alive && source != null) {
+                    currentExpandedChange(true)
+                    true
+                } else false
+            }
+        }
         .onGloballyPositioned { coordinates ->
             val root = coordinates.findRootCoordinates()
             val next = MessageSource(
@@ -174,90 +190,98 @@ fun GlasmioMessageContextMenu(
                     .clickable(interactionSource = null, indication = null) { currentExpandedChange(false) })
                 val origin = popupOrigin
                 if (origin != null) {
-                    fun Modifier.at(rect: Rect): Modifier = absoluteOffset {
-                        IntOffset((rect.left - origin.x).roundToInt(), (rect.top - origin.y).roundToInt())
-                    }
-                    val margin = 48.dp
-                    val marginPx = with(density) { margin.toPx() }
-                    // The unbounded shadow has its own transparent shell, inside the one full-screen window.
-                    Box(Modifier.at(placement.preview.translate(Offset(-marginPx, -marginPx)))
-                        .requiredSize(with(density) { captured.bounds.width.toDp() } + margin * 2,
-                            with(density) { captured.bounds.height.toDp() } + margin * 2)
-                        .graphicsLayer {
-                            val p = progress.value
-                            translationX = (captured.bounds.left - placement.preview.left) * (1f - p)
-                            translationY = (captured.bounds.top - placement.preview.top) * (1f - p)
-                        }) {
-                        Box(Modifier.offset(margin, margin)
-                            .requiredSize(with(density) { captured.bounds.width.toDp() }, with(density) { captured.bounds.height.toDp() })
-                            .testTag("messageContextPreview")
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0f)
-                                scaleX = 1f + (placement.previewScale - 1f) * progress.value
-                                scaleY = scaleX
-                            }
-                            .dropShadow(retainedShape) {
-                                radius = marginPx * 0.5f
-                                offset = Offset(0f, 8.dp.toPx())
-                                color = Color.Black
-                                alpha = (if (colors.isDark) 0.48f else 0.28f) * progress.value.coerceIn(0f, 1f)
-                            }
-                            .drawWithContent {
-                                if (sourceHidden) drawLayer(sourceLayer)
-                                previewDrawReady = true
-                            })
-                    }
-                    val menu = placement.menu
-                    Box(Modifier.at(menu.translate(Offset(-marginPx, -marginPx)))
-                        .requiredSize(with(density) { menu.width.toDp() } + margin * 2, with(density) { menu.height.toDp() } + margin * 2)
-                        .graphicsLayer {
-                            alpha = progress.value.coerceIn(0f, 1f)
-                            transformOrigin = TransformOrigin(if (tailOnRight) 1f else 0f, 0f)
-                            scaleX = 0.2f + 0.8f * progress.value
-                            scaleY = scaleX
-                        }) {
-                        CompositionLocalProvider(
-                            LocalMenuItemColumns provides remember(retainedActions) { menuItemColumns(retainedActions) },
-                            LocalIosPopupMenuInteractive provides expanded,
-                            LocalMenuBackdropHost provides menuBackdropHost,
+                    CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                        ProvideMenuDragTargets(
+                            drag = menuAnchor.dragSelection,
+                            isReady = { expanded && progress.value >= 0.5f },
+                            requirePanelEntry = true,
                         ) {
-                            GlasmioContextMenu(
-                                visible = true,
-                                modifier = Modifier.offset(margin, margin),
-                                backdrop = materialBackdrop,
-                                compact = true,
-                                menuWidth = with(density) { menu.width.toDp() },
-                                heightOverride = with(density) { menu.height.toDp() },
-                                exportChildBackdrop = false,
-                            ) { childBackdrop ->
-                                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                    retainedActions.forEach { action ->
-                                        if (action.separatorBefore) GlasmioMenuSeparator()
-                                        GlasmioMenuItem(
-                                            title = action.title,
-                                            subtitle = action.subtitle,
-                                            systemName = action.systemName,
-                                            icon = action.icon,
-                                            checked = action.checked,
-                                            destructive = action.destructive,
-                                            enabled = action.enabled,
-                                            backdrop = childBackdrop,
-                                            onClick = { close(action.onClick) },
-                                        )
+                        fun Modifier.at(rect: Rect): Modifier = absoluteOffset {
+                            IntOffset((rect.left - origin.x).roundToInt(), (rect.top - origin.y).roundToInt())
+                        }
+                        val margin = 48.dp
+                        val marginPx = with(density) { margin.toPx() }
+                        // The unbounded shadow has its own transparent shell, inside the one full-screen window.
+                        Box(Modifier.at(placement.preview.translate(Offset(-marginPx, -marginPx)))
+                            .requiredSize(with(density) { captured.bounds.width.toDp() } + margin * 2,
+                                with(density) { captured.bounds.height.toDp() } + margin * 2)
+                            .graphicsLayer {
+                                val p = progress.value
+                                translationX = (captured.bounds.left - placement.preview.left) * (1f - p)
+                                translationY = (captured.bounds.top - placement.preview.top) * (1f - p)
+                            }) {
+                            Box(Modifier.offset(margin, margin)
+                                .requiredSize(with(density) { captured.bounds.width.toDp() }, with(density) { captured.bounds.height.toDp() })
+                                .testTag("messageContextPreview")
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(0f, 0f)
+                                    scaleX = 1f + (placement.previewScale - 1f) * progress.value
+                                    scaleY = scaleX
+                                }
+                                .dropShadow(retainedShape) {
+                                    radius = marginPx * 0.5f
+                                    offset = Offset(0f, 8.dp.toPx())
+                                    color = Color.Black
+                                    alpha = (if (colors.isDark) 0.48f else 0.28f) * progress.value.coerceIn(0f, 1f)
+                                }
+                                .drawWithContent {
+                                    if (sourceHidden) drawLayer(sourceLayer)
+                                    previewDrawReady = true
+                                })
+                        }
+                        val menu = placement.menu
+                        Box(Modifier.at(menu.translate(Offset(-marginPx, -marginPx)))
+                            .requiredSize(with(density) { menu.width.toDp() } + margin * 2, with(density) { menu.height.toDp() } + margin * 2)
+                            .graphicsLayer {
+                                alpha = progress.value.coerceIn(0f, 1f)
+                            }) {
+                            CompositionLocalProvider(
+                                LocalMenuItemColumns provides remember(retainedActions) { menuItemColumns(retainedActions) },
+                                LocalIosPopupMenuInteractive provides expanded,
+                                LocalMenuBackdropHost provides menuBackdropHost,
+                            ) {
+                                GlasmioContextMenu(
+                                    visible = true,
+                                    modifier = Modifier.offset(margin, margin),
+                                    backdrop = materialBackdrop,
+                                    compact = true,
+                                    menuWidth = with(density) { menu.width.toDp() },
+                                    heightOverride = with(density) { menu.height.toDp() },
+                                    menuScale = { 0.2f + 0.8f * progress.value },
+                                    initialTransformOrigin = TransformOrigin(if (tailOnRight) 1f else 0f, 0f),
+                                    exportChildBackdrop = false,
+                                ) { childBackdrop ->
+                                    val scroll = rememberScrollState()
+                                    Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = scroll.maxValue > 0)) {
+                                        retainedActions.forEach { action ->
+                                            if (action.separatorBefore) GlasmioMenuSeparator()
+                                            GlasmioMenuItem(
+                                                title = action.title,
+                                                subtitle = action.subtitle,
+                                                systemName = action.systemName,
+                                                icon = action.icon,
+                                                checked = action.checked,
+                                                destructive = action.destructive,
+                                                enabled = action.enabled,
+                                                backdrop = childBackdrop,
+                                                onClick = { close(action.onClick) },
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
+                        placement.reactions?.let { bar ->
+                            GlasmioMessageReactionBar(
+                                reactions = retainedReactions, outgoing = outgoing, expanded = expanded,
+                                onReaction = { reaction -> close { onReaction?.invoke(reaction) } },
+                                selectedReaction = selectedReaction, backdrop = materialBackdrop,
+                                onMoreReactions = onMoreReactions?.let { more -> { close(more) } },
+                                tailCenterX = with(density) { ((if (tailOnRight) placement.preview.left - 28f * px else placement.preview.right + 28f * px) - bar.left).toDp() },
+                                modifier = Modifier.at(bar).requiredWidth(with(density) { bar.width.toDp() }),
+                            )
+                        }
                     }
-                    placement.reactions?.let { bar ->
-                        GlasmioMessageReactionBar(
-                            reactions = retainedReactions, outgoing = outgoing, expanded = expanded,
-                            onReaction = { reaction -> close { onReaction?.invoke(reaction) } },
-                            selectedReaction = selectedReaction, backdrop = materialBackdrop,
-                            onMoreReactions = onMoreReactions?.let { more -> { close(more) } },
-                            tailCenterX = with(density) { ((if (tailOnRight) placement.preview.left - 28f * px else placement.preview.right + 28f * px) - bar.left).toDp() },
-                            modifier = Modifier.at(bar).requiredWidth(with(density) { bar.width.toDp() }),
-                        )
                     }
                 }
             }

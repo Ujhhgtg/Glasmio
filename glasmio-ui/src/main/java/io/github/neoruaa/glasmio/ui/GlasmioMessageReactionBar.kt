@@ -124,6 +124,12 @@ internal fun GlasmioMessageReactionBar(
     val scale = density.fontScale.coerceIn(.88f, 1.3f)
     val pillHeight = MessageContextMotion.PickerHeight * scale
     val totalHeight = pillHeight + MessageContextMotion.TailExtent
+    val panelMotion = LocalMenuPanelMotion.current
+    val reactionPanelToken = remember { Any() }
+    val selection = rememberMenuDragSelectionLayer { null }
+    val panelGesture = if (panelMotion != null && expanded) {
+        Modifier.menuPanelDrag(panelMotion, reactionPanelToken)
+    } else Modifier
     BoxWithConstraints(modifier.fillMaxWidth().height(totalHeight.dp)) {
         val width = maxWidth.value
         val lobeX = tailCenterX?.value ?: if (tailOnRight) width - 74f else 74f
@@ -134,7 +140,7 @@ internal fun GlasmioMessageReactionBar(
             LocalBottomControlContact provides null,
         ) {
             GlassSurface(
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().then(panelGesture),
                 backdrop = backdrop,
                 shape = reactionMaterialShape(geometry, bridgeBuilder, density, pillHeight),
                 style = GlassSurfaceStyle.Navigation,
@@ -142,65 +148,93 @@ internal fun GlasmioMessageReactionBar(
                 navigationSurfaceAlphaMultiplier = 1f,
                 contentAlignment = Alignment.TopStart,
             ) {
-                Row(
-                    Modifier.fillMaxWidth().height(pillHeight.dp)
-                        .graphicsLayer {
-                            val p = progress[MessageContextMotion.Channel.Content.ordinal].coerceIn(0f, 1f)
-                            alpha = p
-                            val blurPx = (3f * (1f - p)).dp.toPx()
-                            clip = blurPx > 0.01f
-                            renderEffect = if (blurPx > 0.01f) {
-                                createAnimatedBlurComposeRenderEffect(blurPx, android.graphics.Shader.TileMode.DECAL)
-                            } else null
-                        }
-                        .horizontalScroll(rememberScrollState()).padding(horizontal = (10.12f * scale).dp),
-                    horizontalArrangement = Arrangement.spacedBy((5f * scale).dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    reactions.forEach { reaction ->
-                        val isSelected = reaction.id == selectedReaction
-                        Box(
-                            Modifier.size((44f * scale).dp).clip(CircleShape)
-                                .background(if (isSelected) colors.accent.copy(alpha = .2f) else Color.Transparent)
-                                .semantics { contentDescription = reaction.label; selected = isSelected }
-                                .clickable(enabled = expanded, role = Role.Button) { onReaction(reaction) },
-                            contentAlignment = Alignment.Center,
+                MenuDragSelectionContent(selection) {
+                    Box(Modifier.fillMaxSize().then(selection?.modifier ?: Modifier)) {
+                        val scroll = rememberScrollState()
+                        Row(
+                            Modifier.fillMaxWidth().height(pillHeight.dp)
+                                .graphicsLayer {
+                                    val p = progress[MessageContextMotion.Channel.Content.ordinal].coerceIn(0f, 1f)
+                                    alpha = p
+                                    val blurPx = (3f * (1f - p)).dp.toPx()
+                                    clip = blurPx > 0.01f
+                                    renderEffect = if (blurPx > 0.01f) {
+                                        createAnimatedBlurComposeRenderEffect(blurPx, android.graphics.Shader.TileMode.DECAL)
+                                    } else null
+                                }
+                                .horizontalScroll(scroll, enabled = scroll.maxValue > 0)
+                                .padding(horizontal = (10.12f * scale).dp),
+                            horizontalArrangement = Arrangement.spacedBy((5f * scale).dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            val artwork = reaction.artwork
-                            if (artwork != null) {
-                                TapbackArtwork(artwork, Modifier.fillMaxSize())
-                            } else {
-                                val stacked = '\n' in reaction.emoji
-                                Text(
-                                    reaction.emoji,
-                                    fontSize = ((if (stacked) 16f else 28f) * scale / density.fontScale).sp,
-                                    lineHeight = ((if (stacked) 16f else 32f) * scale / density.fontScale).sp,
-                                    fontWeight = if (stacked) FontWeight.Bold else FontWeight.Normal,
-                                    textAlign = TextAlign.Center,
-                                    color = if (stacked) Color(0xFF00B9E7) else colors.content,
-                                    maxLines = 2,
-                                )
+                            reactions.forEach { reaction ->
+                                val isSelected = reaction.id == selectedReaction
+                                val selectReaction = { onReaction(reaction) }
+                                Box(
+                                    Modifier.size((44f * scale).dp).clip(CircleShape)
+                                        .menuDragTarget(expanded, selectReaction, CircleShape)
+                                        .background(if (isSelected) colors.accent.copy(alpha = .2f) else Color.Transparent)
+                                        .semantics { contentDescription = reaction.label; selected = isSelected }
+                                        .clickable(
+                                            interactionSource = null,
+                                            indication = null,
+                                            enabled = expanded,
+                                            role = Role.Button,
+                                            onClick = selectReaction,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val artwork = reaction.artwork
+                                    if (artwork != null) {
+                                        TapbackArtwork(artwork, Modifier.fillMaxSize())
+                                    } else {
+                                        val stacked = '\n' in reaction.emoji
+                                        Text(
+                                            reaction.emoji,
+                                            fontSize = ((if (stacked) 16f else 28f) * scale / density.fontScale).sp,
+                                            lineHeight = ((if (stacked) 16f else 32f) * scale / density.fontScale).sp,
+                                            fontWeight = if (stacked) FontWeight.Bold else FontWeight.Normal,
+                                            textAlign = TextAlign.Center,
+                                            color = if (stacked) Color(0xFF00B9E7) else colors.content,
+                                            maxLines = 2,
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-                Box(
-                    Modifier.offset { IntOffset(with(density) { (geometry.emoji.x - 22f).dp.roundToPx() }, with(density) { (geometry.emoji.y - 22f).dp.roundToPx() }) }
-                        .size(44.dp).clip(CircleShape)
-                        .graphicsLayer {
-                            val p = progress[MessageContextMotion.Channel.EmojiSize.ordinal]
-                            scaleX = (.5f + .5f * p).coerceAtLeast(0f); scaleY = scaleX
-                            alpha = progress[MessageContextMotion.Channel.EmojiAlpha.ordinal].coerceIn(0f, 1f)
-                            val blurPx = (3f * (1f - progress[MessageContextMotion.Channel.EmojiBlur.ordinal]).coerceIn(0f, 1f)).dp.toPx()
-                            clip = blurPx > 0.01f
-                            renderEffect = if (blurPx > 0.01f) {
-                                createAnimatedBlurComposeRenderEffect(blurPx, android.graphics.Shader.TileMode.DECAL)
-                            } else null
+                        Box(
+                            Modifier.offset { IntOffset(with(density) { (geometry.emoji.x - 22f).dp.roundToPx() }, with(density) { (geometry.emoji.y - 22f).dp.roundToPx() }) }
+                                .size(44.dp).clip(CircleShape)
+                                .then(
+                                    if (onMoreReactions != null) {
+                                        Modifier
+                                            .menuDragTarget(expanded, onMoreReactions, CircleShape)
+                                            .clickable(
+                                                interactionSource = null,
+                                                indication = null,
+                                                enabled = expanded,
+                                                role = Role.Button,
+                                                onClickLabel = "More reactions",
+                                                onClick = onMoreReactions,
+                                            )
+                                            .semantics { contentDescription = "More reactions" }
+                                    } else Modifier,
+                                )
+                                .graphicsLayer {
+                                    val p = progress[MessageContextMotion.Channel.EmojiSize.ordinal]
+                                    scaleX = (.5f + .5f * p).coerceAtLeast(0f); scaleY = scaleX
+                                    alpha = progress[MessageContextMotion.Channel.EmojiAlpha.ordinal].coerceIn(0f, 1f)
+                                    val blurPx = (3f * (1f - progress[MessageContextMotion.Channel.EmojiBlur.ordinal]).coerceIn(0f, 1f)).dp.toPx()
+                                    clip = blurPx > 0.01f
+                                    renderEffect = if (blurPx > 0.01f) {
+                                        createAnimatedBlurComposeRenderEffect(blurPx, android.graphics.Shader.TileMode.DECAL)
+                                    } else null
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SfIcon("face.smiling", null, size = 28.dp, fontSize = (28f / density.fontScale).sp, tint = colors.secondaryContent)
                         }
-                        .then(if (onMoreReactions != null) Modifier.clickable(enabled = expanded, role = Role.Button, onClickLabel = "More reactions", onClick = onMoreReactions).semantics { contentDescription = "More reactions" } else Modifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SfIcon("face.smiling", null, size = 28.dp, fontSize = (28f / density.fontScale).sp, tint = colors.secondaryContent)
+                    }
                 }
             }
         }

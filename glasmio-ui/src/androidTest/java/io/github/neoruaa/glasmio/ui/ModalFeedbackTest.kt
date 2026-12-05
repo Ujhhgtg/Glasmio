@@ -47,7 +47,7 @@ class ModalFeedbackTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun saveLiftsItsGlassWhileTheAlertDeformsOnTheSamePress() {
+    fun saveUsesFlatCapsuleWithoutIndependentGlassLift() {
         var saves = 0
         alertContent {
             GlasmioAlertDialog(
@@ -67,16 +67,15 @@ class ModalFeedbackTest {
         val restingTitle = title.fetchSemanticsNode().boundsInRoot
         val restingSave = saveText.fetchSemanticsNode().boundsInRoot
         val restingBlue = bluePixels()
-        assertTrue("The default action must render prominent glass", restingBlue > 100)
+        assertTrue("The default action must render its blue capsule fill", restingBlue > 100)
         rule.mainClock.autoAdvance = false
         try {
             rule.onNodeWithText("Save").performTouchInput { down(center) }
             advance(144)
             val titleScale = title.fetchSemanticsNode().boundsInRoot.width / restingTitle.width
             val saveScale = saveText.fetchSemanticsNode().boundsInRoot.width / restingSave.width
-            assertTrue("Pressing Save must also deform the alert", titleScale > 1.002f)
-            assertTrue("The Save glass must lift beyond its parent's deformation", saveScale > titleScale + 0.005f)
-            assertTrue("The pressed prominent surface must grow in rendered pixels", bluePixels() > restingBlue * 1.01f)
+            assertTrue("Pressing Save must still deform the alert", titleScale > 1.002f)
+            assertEquals("Save must follow the alert without independent glass lift", titleScale, saveScale, 0.004f)
             rule.onNodeWithText("Save").performTouchInput { up() }
             advance(1000)
             rule.runOnIdle { assertEquals(1, saves) }

@@ -29,8 +29,57 @@ import kotlin.math.abs
 import kotlin.math.sign
 import kotlin.math.tanh
 
-internal class MenuPanelMotion(val drag: GlasmioMenuDragSelection) {
+internal class MenuPanelMotion(
+    val drag: GlasmioMenuDragSelection,
+    val requireEntry: Boolean = false,
+) {
     val panels = mutableStateListOf<MenuPanelFlex>()
+}
+
+internal class MenuPanelFlexGate {
+    private var activeSession = -1
+    private var latchedOrigin: Offset? = null
+
+    fun reset() {
+        activeSession = -1
+        latchedOrigin = null
+    }
+
+    fun resolve(
+        session: Int,
+        origin: Offset?,
+        position: Offset?,
+        bounds: Rect,
+        fromThisPanel: Boolean,
+        requireEntry: Boolean,
+    ): MenuPanelInput? {
+        if (origin == null || position == null || !bounds.topLeft.isFinite || bounds.isEmpty) {
+            reset()
+            return null
+        }
+        if (!requireEntry) {
+            activeSession = session
+            latchedOrigin = null
+            return MenuPanelInput(origin, position, bounds)
+        }
+        if (session != activeSession) {
+            activeSession = session
+            latchedOrigin = if (fromThisPanel && bounds.contains(origin)) origin else null
+        }
+        val activeOrigin = latchedOrigin
+        if (activeOrigin != null) {
+            if (position.y < bounds.top) {
+                latchedOrigin = null
+                return null
+            }
+            return MenuPanelInput(activeOrigin, position, bounds)
+        }
+        if (bounds.contains(position)) {
+            latchedOrigin = position
+            return MenuPanelInput(position, position, bounds)
+        }
+        return null
+    }
 }
 
 internal data class MenuPanelTransform(
@@ -180,6 +229,14 @@ internal data class MenuPanelInput(val origin: Offset, val position: Offset, val
     )
 }
 
+private data class MenuPanelRawInput(
+    val session: Int,
+    val origin: Offset,
+    val position: Offset,
+    val bounds: Rect,
+    val fromThisPanel: Boolean,
+)
+
 @Composable
 internal fun rememberMenuPanelFlex(
     motion: MenuPanelMotion,
@@ -195,16 +252,38 @@ internal fun rememberMenuPanelFlex(
     }
     LaunchedEffect(motion, panel) {
         var animation: Job? = null
+        val gate = MenuPanelFlexGate()
         snapshotFlow {
             val origin = motion.drag.origin
             val position = motion.drag.position
+            val source = motion.drag.sourcePanel
             val bounds = panel.bounds
-            if (motion.panels.lastOrNull() === panel && origin != null && position != null &&
-                bounds.topLeft.isFinite && !bounds.isEmpty && latestReady()
-            ) {
-                MenuPanelInput(origin, position, bounds)
+            val eligible = motion.panels.lastOrNull() === panel &&
+                (motion.requireEntry || source == null || source === panel) &&
+                latestReady()
+            if (eligible && origin != null && position != null && bounds.topLeft.isFinite && !bounds.isEmpty) {
+                MenuPanelRawInput(
+                    session = motion.drag.session,
+                    origin = origin,
+                    position = position,
+                    bounds = bounds,
+                    fromThisPanel = source === panel,
+                )
             } else null
-        }.collect { input ->
+        }.collect { raw ->
+            val input = if (raw != null) {
+                gate.resolve(
+                    session = raw.session,
+                    origin = raw.origin,
+                    position = raw.position,
+                    bounds = raw.bounds,
+                    fromThisPanel = raw.fromThisPanel,
+                    requireEntry = motion.requireEntry,
+                )
+            } else {
+                gate.reset()
+                null
+            }
             panel.update(input)
             if (animation?.isActive != true) animation = launch { panel.animate() }
         }

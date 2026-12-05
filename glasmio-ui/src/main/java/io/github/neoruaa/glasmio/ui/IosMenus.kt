@@ -83,6 +83,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -398,7 +399,8 @@ fun GlasmioContextMenu(
                 morphSourceAcquired && morphMotion.initialized &&
                     morphMotion.frame.contentProgress >= MenuDragReadyProgress
             } else {
-                menuAlpha >= MenuDragReadyProgress
+                menuAlpha >= MenuDragReadyProgress &&
+                    menuScale() >= 0.2f + 0.8f * MenuDragReadyProgress
             }
         }
     } else null
@@ -425,7 +427,9 @@ fun GlasmioContextMenu(
     val interactiveHighlight = remember(animationScope) {
         InteractiveHighlight(animationScope = animationScope)
     }
-    val panelGesture = if (panelMotion != null && isInteractive) Modifier.menuPanelDrag(panelMotion) else Modifier
+    val panelGesture = if (panelMotion != null && isInteractive) {
+        Modifier.menuPanelDrag(panelMotion, panel ?: selection ?: Unit)
+    } else Modifier
     val progress = animationProgress.coerceIn(0f, 1f)
     val menuHeight = heightOverride ?: with(LocalDensity.current) { paddedMenuHeight(44.dp.roundToPx() * itemCount) }
     val radius = reveal?.cornerRadius ?: 34.dp
@@ -727,6 +731,7 @@ fun GlasmioMenu(
         }
     }
     val hostView = LocalView.current
+    val hostHaptics = LocalHapticFeedback.current
     var popupView by remember { mutableStateOf<View?>(null) }
     val density = LocalDensity.current
     val liquidMotion = remember { LiquidMenuMorphMotion() }
@@ -1078,17 +1083,18 @@ fun GlasmioMenu(
                             indication = null,
                         ) { dismissPopup() },
                     )
-                    ProvideMenuDragTargets(
-                        drag = sourceAnchor.dragSelection,
-                        isReady = {
-                            expanded && if (usesMorph) {
-                                sourceAnchor.isAcquired && liquidMotion.initialized &&
-                                    liquidMotion.frame.contentProgress >= MenuDragReadyProgress
-                            } else {
-                                menuAlpha.value >= MenuDragReadyProgress
-                            }
-                        },
-                    ) {
+                    CompositionLocalProvider(LocalHapticFeedback provides hostHaptics) {
+                        ProvideMenuDragTargets(
+                            drag = sourceAnchor.dragSelection,
+                            isReady = {
+                                expanded && if (usesMorph) {
+                                    sourceAnchor.isAcquired && liquidMotion.initialized &&
+                                        liquidMotion.frame.contentProgress >= MenuDragReadyProgress
+                                } else {
+                                    menuAlpha.value >= MenuDragReadyProgress
+                                }
+                            },
+                        ) {
                         val columns = LocalMenuItemColumns.current
                         CompositionLocalProvider(
                             LocalIosPopupMenuInteractive provides expanded,
@@ -1153,6 +1159,7 @@ fun GlasmioMenu(
                             }
                             overlayContent { menuAlpha.value.coerceIn(0f, 1f) }
                         }
+                    }
                     }
                 }
             }
@@ -1408,6 +1415,7 @@ fun GlasmioMenuItem(
     val scope = rememberCoroutineScope()
     val interactive = LocalIosPopupMenuInteractive.current
     val highlight = remember(scope) { InteractiveHighlight(scope) }
+    val managedDrag = isMenuDragTargetManaged(interactive && enabled)
     Row(
         modifier
             .fillMaxWidth()
@@ -1422,7 +1430,7 @@ fun GlasmioMenuItem(
                 if (interactive && enabled) {
                     Modifier
                         .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
-                        .then(highlight.gestureModifier)
+                        .then(if (managedDrag) Modifier else highlight.gestureModifier)
                 } else {
                     Modifier
                 },

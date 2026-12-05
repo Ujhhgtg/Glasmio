@@ -70,7 +70,6 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.DialogProperties
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
-import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.shadow.Shadow
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
@@ -311,7 +310,6 @@ private fun AlertSurface(
     val colors = materialContext.colors
     val appearance = LocalGlassAppearance.current
     val innerShadows = rememberNavigationInnerShadows(true)
-    val materialBackdrop = rememberLayerBackdrop()
     val light = !materialContext.isDark
     val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
     SideEffect {
@@ -358,7 +356,6 @@ private fun AlertSurface(
                     blurRadius = NavigationGlassMaterial.RegularMedium.frostRadius,
                     appearance = appearance,
                     material = NavigationGlassMaterial.RegularMedium,
-                    exportedBackdrop = materialBackdrop,
                     pressProgressState = pressProgress,
 
                     layerBlock = alertLayerBlock,
@@ -368,28 +365,26 @@ private fun AlertSurface(
                 .padding(14.dp),
         ) {
             ProvideGlassMaterialContext(materialContext) {
-                CompositionLocalProvider(LocalGlassBackdrop provides materialBackdrop) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (titleContent != null) {
-                            ProvideTextStyle(IosTypography.headline.copy(color = colors.content), titleContent)
-                        } else {
-                            Text(title, style = IosTypography.headline, color = colors.content)
-                        }
-                        message?.let {
-                            Text(
-                                it,
-                                style = IosTypography.body,
-                                color = colors.content,
-                            )
-                        }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (titleContent != null) {
+                        ProvideTextStyle(IosTypography.headline.copy(color = colors.content), titleContent)
+                    } else {
+                        Text(title, style = IosTypography.headline, color = colors.content)
                     }
-                    content()
+                    message?.let {
+                        Text(
+                            it,
+                            style = IosTypography.body,
+                            color = colors.content,
+                        )
+                    }
                 }
+                content()
             }
         }
     }
@@ -408,43 +403,45 @@ fun GlasmioAlertButton(
     },
 ) {
     val colors = LocalGlassColors.current
-    if (role == GlasmioAlertButtonRole.Default) {
-        GlasmioButton(
-            onClick = onClick,
-            modifier = modifier.height(48.dp),
-            emphasis = GlassEmphasis.Prominent,
-            enabled = enabled,
+    val baseFill = when (role) {
+        GlasmioAlertButtonRole.Default -> Color(0xFF0088FF)
+        GlasmioAlertButtonRole.Cancel,
+        GlasmioAlertButtonRole.Destructive -> if (colors.isDark) {
+            Color(0x52787880)
+        } else {
+            Color(0x28787880)
+        }
+    }
+    val fill = baseFill.copy(alpha = baseFill.alpha * if (enabled) 1f else 0.45f)
+    val indication = remember(colors.isDark) {
+        GlasmioIndication(
+            color = if (colors.isDark) Color.Black else Color.White,
+            pressedAlpha = if (colors.isDark) 0.16f else 0.30f,
+            animated = true,
+        )
+    }
+    val foreground = when (role) {
+        GlasmioAlertButtonRole.Default -> Color.White
+        GlasmioAlertButtonRole.Cancel -> colors.content
+        GlasmioAlertButtonRole.Destructive -> colors.destructive
+    }
+    CompositionLocalProvider(LocalContentColor provides foreground.copy(alpha = if (enabled) 1f else 0.45f)) {
+        Row(
+            modifier
+                .height(48.dp)
+                .clip(Capsule())
+                .background(fill)
+                .clickable(
+                    interactionSource = null,
+                    indication = indication,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
-    } else {
-        val baseFill = if (colors.isDark) Color(0x52787880) else Color(0x28787880)
-        val fill = baseFill.copy(alpha = baseFill.alpha * if (enabled) 1f else 0.45f)
-        val indication = remember(colors.isDark) {
-            GlasmioIndication(
-                color = if (colors.isDark) Color.Black else Color.White,
-                pressedAlpha = if (colors.isDark) 0.16f else 0.30f,
-                animated = true,
-            )
-        }
-        val foreground = if (role == GlasmioAlertButtonRole.Destructive) colors.destructive else colors.content
-        CompositionLocalProvider(LocalContentColor provides foreground.copy(alpha = if (enabled) 1f else 0.45f)) {
-            Row(
-                modifier
-                    .height(48.dp)
-                    .clip(Capsule())
-                    .background(fill)
-                    .clickable(
-                        interactionSource = null,
-                        indication = indication,
-                        enabled = enabled,
-                        role = Role.Button,
-                        onClick = onClick,
-                    ),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-                content = content,
-            )
-        }
     }
 }
 

@@ -94,6 +94,14 @@ private class MenuDragTargets(
     val rows = mutableStateListOf<MenuDragRow>()
     var layoutRevision by mutableIntStateOf(0)
         private set
+    val initialPressed = derivedStateOf {
+        if (drag.isPanelOrigin) {
+            drag.origin?.let { origin ->
+                layoutRevision
+                hitTest(origin)
+            }
+        } else null
+    }
     val hovered = derivedStateOf {
         drag.position?.let { position ->
             // Coordinates remain live. Observe layout changes only during an active drag.
@@ -101,12 +109,17 @@ private class MenuDragTargets(
             hitTest(position)
         }
     }
+    val highlighted = derivedStateOf {
+        if (drag.position != null) hovered.value else initialPressed.value
+    }
     val highlight = MenuDragHighlight()
     private var dwell by mutableStateOf<Dwell?>(null)
 
     fun onLayoutChanged() {
-        if (Snapshot.withoutReadObservation { drag.position != null }) layoutRevision++
+        if (Snapshot.withoutReadObservation { drag.position != null || drag.isPanelOrigin }) layoutRevision++
     }
+
+    fun hasTargetAt(position: Offset): Boolean = hitTest(position) != null
 
     fun releaseAt(position: Offset) {
         val row = hitTest(position)
@@ -243,36 +256,73 @@ private class MenuDragHighlight {
     }
 }
 
+internal class MenuDragHapticFilter<T> {
+    private var activeSession = -1
+    private var suppressed: T? = null
+
+    fun reset() {
+        activeSession = -1
+        suppressed = null
+    }
+
+    fun shouldTick(session: Int, row: T?, initialPressedRow: () -> T?): Boolean {
+        if (session != activeSession) {
+            activeSession = session
+            suppressed = initialPressedRow()
+        }
+        if (row == null) {
+            suppressed = null
+            return false
+        }
+        if (row === suppressed) return false
+        suppressed = null
+        return true
+    }
+}
+
 @Composable
 internal fun ProvideMenuDragTargets(
     drag: GlasmioMenuDragSelection,
     isReady: () -> Boolean,
+    requirePanelEntry: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val latestReady = rememberUpdatedState(isReady)
     val dwellMovementThreshold = with(LocalDensity.current) { 4.dp.toPx() }
-    val panelMotion = remember(drag) { MenuPanelMotion(drag) }
+    val panelMotion = remember(drag, requirePanelEntry) { MenuPanelMotion(drag, requirePanelEntry) }
     val targets = remember(drag, dwellMovementThreshold) {
         MenuDragTargets(drag, dwellMovementThreshold) { latestReady.value() }
     }
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(targets, haptics) {
-        snapshotFlow { (drag.position != null) to targets.hovered.value }.collectLatest { (dragging, row) ->
-            if (!dragging) targets.clearDwell()
-            if (row != null) {
-                haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                snapshotFlow(row.navigationDelayMillis).collectLatest { timeout ->
-                    if (timeout != null) {
-                        delay(timeout)
-                        targets.navigate(row)
+        val hapticFilter = MenuDragHapticFilter<MenuDragRow>()
+        snapshotFlow { Triple(drag.session, drag.position != null, targets.hovered.value) }
+            .collectLatest { (session, dragging, row) ->
+                if (!dragging) {
+                    targets.clearDwell()
+                    hapticFilter.reset()
+                    return@collectLatest
+                }
+                if (hapticFilter.shouldTick(session, row) {
+                        if (drag.isPanelOrigin) Snapshot.withoutReadObservation { targets.initialPressed.value }
+                        else null
+                    }
+                ) {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                }
+                if (row != null) {
+                    snapshotFlow(row.navigationDelayMillis).collectLatest { timeout ->
+                        if (timeout != null) {
+                            delay(timeout)
+                            targets.navigate(row)
+                        }
                     }
                 }
             }
-        }
     }
     LaunchedEffect(targets) {
         snapshotFlow {
-            targets.hovered.value?.let { row ->
+            targets.highlighted.value?.let { row ->
                 targets.layoutRevision
                 row.geometry()
             }
@@ -334,19 +384,49 @@ internal fun MenuDragSelectionContent(layer: MenuDragSelectionLayer?, content: @
 }
 
 @Composable
-internal fun Modifier.menuPanelDrag(motion: MenuPanelMotion): Modifier {
+internal fun Modifier.menuPanelDrag(motion: MenuPanelMotion, sourcePanel: Any): Modifier {
     val drag = motion.drag
+    val targets = LocalMenuDragTargets.current
     val coordinates = remember { MenuPanelDragCoordinates() }
-    return onGloballyPositioned { coordinates.layout = it }.pointerInput(drag) {
+    return onGloballyPositioned { coordinates.layout = it }.pointerInput(drag, targets, sourcePanel) {
         val hysteresis = 10.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (down.type != PointerType.Touch && down.type != PointerType.Stylus) return@awaitEachGesture
+            val canDrag = down.type == PointerType.Touch || down.type == PointerType.Stylus
             val origin = coordinates.screenPosition(down.position) ?: return@awaitEachGesture
             val token = Any()
-            if (!drag.acquire(token, origin)) return@awaitEachGesture
+            if (!drag.acquire(token, origin, sourcePanel = sourcePanel)) return@awaitEachGesture
             var tracking = false
+            var lastPoint = origin
             try {
+                if (canDrag && targets?.hasTargetAt(origin) == true) {
+                    val outcome = withTimeoutOrNull<Boolean>(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) {
+                            // Let an overflowing list win before starting action scrubbing.
+                            val changes = awaitPointerEvent(PointerEventPass.Final).changes
+                            val pointer = changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                            if (changes.any { it.id != down.id && it.pressed }) return@withTimeoutOrNull false
+                            val point = coordinates.screenPosition(pointer.position) ?: return@withTimeoutOrNull false
+                            lastPoint = point
+                            if (!pointer.pressed) return@withTimeoutOrNull false
+                            if (pointer.previousPressed && pointer.isConsumed) return@withTimeoutOrNull false
+                            if ((point - origin).getDistance() > hysteresis) {
+                                pointer.consume()
+                                tracking = true
+                                drag.move(token, point)
+                                return@withTimeoutOrNull true
+                            }
+                        }
+                        @Suppress("UNREACHABLE_CODE")
+                        false
+                    }
+                    if (outcome == null) {
+                        tracking = true
+                        drag.move(token, lastPoint)
+                    } else if (!outcome) {
+                        return@awaitEachGesture
+                    }
+                }
                 while (true) {
                     // Let an overflowing list win before starting action scrubbing.
                     val changes = awaitPointerEvent(
@@ -363,7 +443,7 @@ internal fun Modifier.menuPanelDrag(motion: MenuPanelMotion): Modifier {
                         break
                     }
                     if (pointer.previousPressed && pointer.isConsumed) break
-                    if (tracking || (point - origin).getDistance() > hysteresis) {
+                    if (canDrag && (tracking || (point - origin).getDistance() > hysteresis)) {
                         pointer.consume()
                         tracking = true
                         drag.move(token, point)
@@ -384,15 +464,22 @@ private class MenuPanelDragCoordinates {
 }
 
 @Composable
+internal fun isMenuDragTargetManaged(enabled: Boolean): Boolean =
+    LocalMenuDragTargets.current != null &&
+        LocalMenuDragSurface.current != null &&
+        enabled &&
+        LocalMenuItemDragSelectionEnabled.current
+
+@Composable
 internal fun Modifier.menuDragTarget(
     enabled: Boolean,
     onClick: () -> Unit,
     shape: Shape,
-    pressProgress: () -> Float,
+    pressProgress: () -> Float = { 0f },
 ): Modifier {
     val targets = LocalMenuDragTargets.current
     val surface = LocalMenuDragSurface.current
-    val positioned = if (targets != null && surface != null && enabled && LocalMenuItemDragSelectionEnabled.current) {
+    if (targets != null && surface != null && enabled && LocalMenuItemDragSelectionEnabled.current) {
         val latestClick = rememberUpdatedState(onClick)
         val latestDelay = rememberUpdatedState(LocalMenuItemAutoNavigationDelayMillis.current)
         val density = LocalDensity.current
@@ -405,13 +492,13 @@ internal fun Modifier.menuDragTarget(
             targets.rows.add(target)
             onDispose { targets.rows.remove(target) }
         }
-        onGloballyPositioned {
+        return onGloballyPositioned {
             target.coordinates = it
             targets.onLayoutChanged()
         }
-    } else this
+    }
     val color = menuSelectionColor()
-    return positioned.drawWithCache {
+    return drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
         onDrawBehind {
             val progress = pressProgress()

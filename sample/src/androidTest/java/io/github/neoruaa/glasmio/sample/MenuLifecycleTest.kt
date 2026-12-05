@@ -6,17 +6,25 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
@@ -255,5 +263,292 @@ class MenuLifecycleTest {
             rule.mainClock.advanceTimeByFrame()
             rule.waitForIdle()
         }
+    }
+
+    @Test
+    fun openMenuDragSkipsHapticUntilOptionChanges() {
+        var expanded by mutableStateOf(true)
+        var picked by mutableStateOf<String?>(null)
+        val haptics = mutableListOf<HapticFeedbackType>()
+        val recorder = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                haptics.add(hapticFeedbackType)
+            }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalHapticFeedback provides recorder) {
+                GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                    Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
+                        GlasmioMenu(
+                            expanded = expanded,
+                            onExpandedChange = { expanded = it },
+                            itemCount = 2,
+                            backdrop = emptyBackdrop(),
+                            morphFromAnchor = false,
+                            anchor = { Box(Modifier.size(80.dp, 40.dp)) },
+                        ) { childBackdrop, close ->
+                            Column {
+                                GlasmioMenuItem("First", onClick = { picked = "First"; close() }, backdrop = childBackdrop)
+                                GlasmioMenuItem("Second", onClick = { picked = "Second"; close() }, backdrop = childBackdrop)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val firstBounds = rule.onNodeWithText("First").fetchSemanticsNode().boundsInRoot
+        val secondBounds = rule.onNodeWithText("Second").fetchSemanticsNode().boundsInRoot
+        val deltaToSecond = secondBounds.center - firstBounds.center
+        val horizontalPastHysteresis = with(rule.density) { 18.dp.toPx() }
+
+        rule.onNodeWithText("First").performTouchInput {
+            down(center)
+            moveBy(Offset(horizontalPastHysteresis, 0f))
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals("Starting a drag inside the already-pressed row must not tick", 0, haptics.size)
+        }
+        rule.onNodeWithText("First").performTouchInput {
+            moveBy(Offset(-horizontalPastHysteresis, deltaToSecond.y))
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals("Switching to the second row must tick exactly once", listOf(HapticFeedbackType.SegmentFrequentTick), haptics)
+        }
+        rule.onNodeWithText("First").performTouchInput {
+            up()
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals(listOf(HapticFeedbackType.SegmentFrequentTick), haptics)
+            assertEquals("Second", picked)
+        }
+    }
+
+    @Test
+    fun messageContextMenuSupportsDragSelectionAcrossActionsAndReactions() {
+        var expanded by mutableStateOf(false)
+        var pickedAction by mutableStateOf<String?>(null)
+        var pickedReaction by mutableStateOf<String?>(null)
+        val haptics = mutableListOf<HapticFeedbackType>()
+        val recorder = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                haptics.add(hapticFeedbackType)
+            }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalHapticFeedback provides recorder) {
+                GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                    Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
+                        GlasmioMessageContextMenu(
+                            outgoing = true,
+                            expanded = expanded,
+                            onExpandedChange = { expanded = it },
+                            actions = listOf(
+                                GlasmioCascadingMenuItem("Reply", onClick = { pickedAction = "Reply" }),
+                                GlasmioCascadingMenuItem("Copy", onClick = { pickedAction = "Copy" }),
+                            ),
+                            reactions = listOf(
+                                GlasmioMessageReaction("love", "Love", "❤️"),
+                                GlasmioMessageReaction("like", "Like", "👍"),
+                            ),
+                            onReaction = { pickedReaction = it.id },
+                            backdrop = emptyBackdrop(),
+                            anchor = {
+                                Box(Modifier.size(120.dp, 48.dp).background(Color.Blue).testTag("messageSource"))
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        rule.runOnIdle { expanded = true }
+        rule.waitForIdle()
+        val replyBounds = rule.onNodeWithText("Reply").fetchSemanticsNode().boundsInRoot
+        val copyBounds = rule.onNodeWithText("Copy").fetchSemanticsNode().boundsInRoot
+        val horizontalPastHysteresis = with(rule.density) { 18.dp.toPx() }
+        rule.onNodeWithText("Reply").performTouchInput {
+            down(center)
+            moveBy(Offset(horizontalPastHysteresis, 0f))
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals("Starting a drag inside Reply must not tick", 0, haptics.size)
+        }
+        rule.onNodeWithText("Reply").performTouchInput {
+            moveBy(Offset(-horizontalPastHysteresis, copyBounds.center.y - replyBounds.center.y))
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals(listOf(HapticFeedbackType.SegmentFrequentTick), haptics)
+        }
+        rule.onNodeWithText("Reply").performTouchInput { up() }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals(listOf(HapticFeedbackType.SegmentFrequentTick), haptics)
+            assertEquals("Copy", pickedAction)
+        }
+
+        haptics.clear()
+        rule.runOnIdle { expanded = true }
+        rule.waitForIdle()
+        val loveBounds = rule.onNodeWithContentDescription("Love").fetchSemanticsNode().boundsInRoot
+        val likeBounds = rule.onNodeWithContentDescription("Like").fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithContentDescription("Love").performTouchInput {
+            down(center)
+            moveBy(Offset(likeBounds.center.x - loveBounds.center.x, 0f))
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals(listOf(HapticFeedbackType.SegmentFrequentTick), haptics)
+        }
+        rule.onNodeWithContentDescription("Love").performTouchInput { up() }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals(listOf(HapticFeedbackType.SegmentFrequentTick), haptics)
+            assertEquals("like", pickedReaction)
+        }
+    }
+
+    @Test
+    fun longPressMessageBubbleDragsDirectlyIntoActionMenu() {
+        var expanded by mutableStateOf(false)
+        var pickedAction by mutableStateOf<String?>(null)
+        val haptics = mutableListOf<HapticFeedbackType>()
+        val recorder = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                haptics.add(hapticFeedbackType)
+            }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalHapticFeedback provides recorder) {
+                GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                    Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
+                        GlasmioMessageContextMenu(
+                            outgoing = true,
+                            expanded = expanded,
+                            onExpandedChange = { expanded = it },
+                            actions = listOf(
+                                GlasmioCascadingMenuItem("Reply", onClick = { pickedAction = "Reply" }),
+                                GlasmioCascadingMenuItem("Copy", onClick = { pickedAction = "Copy" }),
+                            ),
+                            reactions = listOf(
+                                GlasmioMessageReaction("love", "Love", "❤️"),
+                                GlasmioMessageReaction("like", "Like", "👍"),
+                            ),
+                            onReaction = {},
+                            backdrop = emptyBackdrop(),
+                            anchor = {
+                                Box(Modifier.size(120.dp, 48.dp).background(Color.Blue).testTag("messageSource"))
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val sourceCenter = rule.onNodeWithTag("messageSource").fetchSemanticsNode().boundsInRoot.center
+        rule.onNodeWithTag("messageSource").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100L)
+            moveBy(Offset.Zero)
+        }
+        rule.waitForIdle()
+        val replyCenter = rule.onNodeWithText("Reply").fetchSemanticsNode().boundsInRoot.center
+        rule.onNodeWithTag("messageSource").performTouchInput {
+            moveBy(replyCenter - sourceCenter)
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals(
+                listOf(HapticFeedbackType.LongPress, HapticFeedbackType.SegmentFrequentTick),
+                haptics,
+            )
+        }
+        rule.onNodeWithTag("messageSource").performTouchInput { up() }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals("Reply", pickedAction)
+        }
+    }
+
+    @Test
+    fun messageActionMenuFlexesOnlyAfterEnteringMenuAndReleasesAboveTopEdge() {
+        var expanded by mutableStateOf(false)
+        rule.setContent {
+            GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
+                    GlasmioMessageContextMenu(
+                        outgoing = true,
+                        expanded = expanded,
+                        onExpandedChange = { expanded = it },
+                        actions = listOf(
+                            GlasmioCascadingMenuItem("Reply", onClick = {}),
+                            GlasmioCascadingMenuItem("Copy", onClick = {}),
+                        ),
+                        reactions = listOf(
+                            GlasmioMessageReaction("love", "Love", "❤️"),
+                            GlasmioMessageReaction("like", "Like", "👍"),
+                        ),
+                        onReaction = {},
+                        backdrop = emptyBackdrop(),
+                        anchor = {
+                            Box(Modifier.size(120.dp, 48.dp).background(Color.Blue).testTag("messageSource"))
+                        },
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        val sourceCenter = rule.onNodeWithTag("messageSource").fetchSemanticsNode().boundsInRoot.center
+        rule.onNodeWithTag("messageSource").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100L)
+            moveBy(Offset.Zero)
+        }
+        rule.waitForIdle()
+        val restingReply = rule.onNodeWithText("Reply").fetchSemanticsNode().boundsInRoot
+        val likeCenter = rule.onNodeWithContentDescription("Like").fetchSemanticsNode().boundsInRoot.center
+        val loveCenter = rule.onNodeWithContentDescription("Love").fetchSemanticsNode().boundsInRoot.center
+
+        // Dragging up into the reaction bar must not flex the action menu below.
+        rule.onNodeWithTag("messageSource").performTouchInput {
+            moveBy(likeCenter - sourceCenter)
+            moveBy(loveCenter - likeCenter)
+        }
+        rule.waitForIdle()
+        val replyWhilePickingReaction = rule.onNodeWithText("Reply").fetchSemanticsNode().boundsInRoot
+        assertEquals(restingReply.left, replyWhilePickingReaction.left, 0.5f)
+        assertEquals(restingReply.top, replyWhilePickingReaction.top, 0.5f)
+        assertEquals(restingReply.width, replyWhilePickingReaction.width, 0.5f)
+
+        // Entering the action menu and dragging far below its bottom edge must flex it downward.
+        val pullBelowPx = with(rule.density) { 180.dp.toPx() }
+        rule.onNodeWithTag("messageSource").performTouchInput {
+            moveBy(restingReply.center - loveCenter)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("messageSource").performTouchInput {
+            moveBy(Offset(0f, pullBelowPx))
+        }
+        rule.waitForIdle()
+        val replyWhileFlexing = rule.onNodeWithText("Reply").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Pulling downward after entering the action menu must flex it: ${replyWhileFlexing.top} vs ${restingReply.top}",
+            replyWhileFlexing.top > restingReply.top + 1f,
+        )
+
+        // Moving back above the menu's top edge must release the flex back to rest.
+        rule.onNodeWithTag("messageSource").performTouchInput {
+            moveBy(Offset(0f, -pullBelowPx) + (loveCenter - restingReply.center))
+        }
+        rule.waitForIdle()
+        val replyAfterReturnAbove = rule.onNodeWithText("Reply").fetchSemanticsNode().boundsInRoot
+        assertEquals(restingReply.top, replyAfterReturnAbove.top, 0.5f)
+
+        rule.onNodeWithTag("messageSource").performTouchInput { up() }
+        rule.waitForIdle()
     }
 }

@@ -766,15 +766,17 @@ private fun MenuHeaderAction(
     val colors = LocalGlassColors.current
     val scope = rememberCoroutineScope()
     val highlight = remember(scope) { InteractiveHighlight(scope) }
+    val interactive = enabled && LocalIosPopupMenuInteractive.current
+    val managedDrag = isMenuDragTargetManaged(interactive)
     val shape = ContinuousRoundedRectangle(34.dp - 10.dp)
     Column(
         modifier.fillMaxHeight().clip(shape).menuSelection(action.checked)
-            .menuDragTarget(enabled && LocalIosPopupMenuInteractive.current, onClick, shape) {
+            .menuDragTarget(interactive, onClick, shape) {
                 highlight.pressProgress
             }
             .then(if (enabled) Modifier.clickable(
                 interactionSource = null, indication = null, role = Role.Button, onClick = onClick,
-            ).then(highlight.gestureModifier) else Modifier)
+            ).then(if (managedDrag) Modifier else highlight.gestureModifier) else Modifier)
             .padding(horizontal = 16.dp, vertical = HeaderActionVerticalPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
