@@ -160,6 +160,14 @@ private val wallpaperRoutes = setOf("MaterialTab", "Materials")
 
 private fun String.isSampleSearch() = this == "Search" || this == SearchTab
 
+private fun samplePageTitle(route: String): String = when (route) {
+    "Home" -> "Glasmio"
+    "MaterialTab" -> "Materials"
+    "SettingsTab" -> "Settings"
+    SearchTab -> "Search"
+    else -> route
+}
+
 class MainActivity : ComponentActivity() {
     private var appDarkAppearance: Boolean? = null
 
@@ -276,11 +284,12 @@ private fun sampleTypeface(font: NativeFont): Typeface =
 private class SampleFont(
     override val weight: FontWeight,
     val typeface: Typeface,
-    override val style: FontStyle = FontStyle.Normal,
+    override val style: FontStyle,
+    variations: FontVariation.Settings,
 ) : AndroidFont(
     loadingStrategy = FontLoadingStrategy.Blocking,
     typefaceLoader = SampleFontLoader,
-    variationSettings = FontVariation.Settings(),
+    variationSettings = variations,
 )
 
 private object SampleFontLoader : AndroidFont.TypefaceLoader {
@@ -289,7 +298,7 @@ private object SampleFontLoader : AndroidFont.TypefaceLoader {
 }
 
 /** Compose sees real weight entries; their Typefaces clone the shared native Font data. */
-private fun sampleTypography(baseFont: NativeFont, italicFont: NativeFont?): Typography {
+internal fun sampleTypography(baseFont: NativeFont, italicFont: NativeFont?): Typography {
     val base = glasmioTypography()
     val families = mutableMapOf<Float, FontFamily>()
     val typefaces = mutableMapOf<Triple<Float, Float, FontStyle>, Typeface>()
@@ -309,10 +318,14 @@ private fun sampleTypography(baseFont: NativeFont, italicFont: NativeFont?): Typ
                             else -> axis to 400f
                         }
                     } else axis to 400f
+                    val variations = FontVariation.Settings(*buildList {
+                        add(FontVariation.Setting("wght", weightAxis))
+                        add(FontVariation.Setting("opsz", opticalSize))
+                        if (fontStyle == FontStyle.Italic) add(FontVariation.Setting("YAXS", italicYAxis))
+                    }.toTypedArray())
                     val typeface = typefaces.getOrPut(Triple(weightAxis, opticalSize, fontStyle)) {
                         val source = if (fontStyle == FontStyle.Italic) requireNotNull(italicFont) else baseFont
-                        val axes = "'wght' $weightAxis, 'opsz' $opticalSize" +
-                            if (fontStyle == FontStyle.Italic) ", 'YAXS' $italicYAxis" else ""
+                        val axes = variations.settings.joinToString { "'${it.axisName}' ${it.toVariationValue(null)}" }
                         val variation = NativeFont.Builder(source)
                             .setWeight(weightAxis.roundToInt())
                             .setSlant(if (fontStyle == FontStyle.Italic) NativeFontStyle.FONT_SLANT_ITALIC else NativeFontStyle.FONT_SLANT_UPRIGHT)
@@ -320,7 +333,7 @@ private fun sampleTypography(baseFont: NativeFont, italicFont: NativeFont?): Typ
                             .build()
                         sampleTypeface(variation)
                     }
-                    SampleFont(FontWeight(request), typeface, fontStyle)
+                    SampleFont(FontWeight(request), typeface, fontStyle, variations)
                 }
             })
         }
@@ -492,6 +505,16 @@ private fun SampleNavigation(
             sourceBoundsInWindow = searchSourceBounds,
             results = { padding -> SearchResults(searchQuery.text, padding, navigate) },
         ) {
+            GlasmioNavigationBackMenu(
+                backStack = activeStack,
+                pageTitle = { samplePageTitle(it.sampleRouteName()) },
+                onBackStackChange = { retained ->
+                    if (tabStacks.getValue(selectedRoot) === activeStack) {
+                        activeStack.subList(retained.size, activeStack.size).clear()
+                    }
+                },
+                backdrop = navigationBackdrop,
+            ) { backAction ->
             Box(Modifier.fillMaxSize()) {
                 GlasmioNavigationScaffold(
                     contentBackdrop = navigationBackdrop,
@@ -506,10 +529,10 @@ private fun SampleNavigation(
                             onClick = { currentOnDark(!currentDark) },
                         ) { SfIcon(if (dark) "sun.max" else "moon", null) }
                         GlasmioHeaderSpec(
-                            title = when (route) { "Home" -> "Glasmio"; "MaterialTab" -> "Materials"; "SettingsTab" -> "Settings"; SearchTab -> "Search"; else -> route },
-                            leading = if (route in topLevelRoutes) emptyList() else listOf(GlasmioHeaderGroup("navigation", listOf(
-                                GlasmioHeaderAction("navigation.back", "chevron.backward", "Back", navigateBack) { SfIcon(SfSymbol.ChevronBack, null, mirrored = true) },
-                            ))),
+                            title = samplePageTitle(route),
+                            leading = if (route in topLevelRoutes) emptyList() else listOf(
+                                GlasmioHeaderGroup("navigation", listOf(backAction(key))),
+                            ),
                             trailing = listOf(GlasmioHeaderGroup("primary", entry.actions ?: listOf(appearanceAction))),
                             scrollState = entry.scroll,
                         )
@@ -554,16 +577,8 @@ private fun SampleNavigation(
                                                     } else if (route == "Menus") {
                                                         MenusDemo(bottomPadding, currentDark, currentOnDark)
                                                     } else {
-                                                        val title = when (route) {
-                                                            "Home" -> "Glasmio"
-                                                            "MaterialTab" -> "Materials"
-                                                            "SettingsTab" -> "Settings"
-                                                            SearchTab -> "Search"
-                                                            "About" -> "About"
-                                                            else -> route
-                                                        }
                                                         SamplePinnedPage(
-                                                            title = title,
+                                                            title = samplePageTitle(route),
                                                             bottomPadding = bottomPadding,
                                                             wallpaper = source.takeIf { wallpaper },
                                                             topPaddingAdjustment = if (currentTopTabs && route.isSampleSearch())
@@ -701,6 +716,7 @@ private fun SampleNavigation(
                         )
                     }
                 }
+            }
             }
         }
         }
@@ -1105,10 +1121,18 @@ private fun MaterialsDemo(layout: SamplePageLayout, onOpen: (String) -> Unit) {
                         expanded = menuExpanded,
                         onExpandedChange = { menuExpanded = it },
                         itemCount = 3,
+                        separatorCount = 1,
+                        reserveCheckmarkSpace = true,
                         anchor = { open -> GlasmioIconButton(open) { SfIcon("ellipsis", "Example menu") } },
                     ) { backdrop, close ->
-                        GlasmioMenuItem(if (separated) "Merge Actions" else "Separate Actions",
-                            { separated = !separated; close() }, systemName = if (separated) "checkmark" else null, backdrop = backdrop)
+                        GlasmioMenuItem(
+                            title = if (separated) "Merge Actions" else "Separate Actions",
+                            onClick = { separated = !separated; close() },
+                            checked = separated,
+                            systemName = "circle.on.square.merge",
+                            backdrop = backdrop,
+                        )
+                        GlasmioMenuSeparator()
                         GlasmioMenuItem(if (favorite) "Unlike" else "Like", { favorite = !favorite; close() },
                             systemName = if (favorite) "heart.fill" else "heart", backdrop = backdrop)
                         GlasmioMenuItem("Reset", { favorite = false; separated = false; close() },
@@ -1814,18 +1838,24 @@ private fun MenusDemo(bottomPadding: Dp, dark: Boolean, onDark: (Boolean) -> Uni
     }
     GlasmioMenu(
         expanded = expanded, onExpandedChange = { expanded = it }, itemCount = 4,
-        menuAnchorState = toolbarAnchor, externalAnchorBounds = toolbarAnchor.bounds,
+        menuAnchorState = toolbarAnchor,
+        expandFromAnchor = Alignment.End,
         anchor = {},
     ) { backdrop, close ->
         GlasmioMenuItem("Favorite", { selection = "Favorite"; close() }, systemName = "heart", backdrop = backdrop)
         GlasmioMenuItem("Duplicate", { selection = "Duplicate"; close() }, systemName = "plus.square.on.square", backdrop = backdrop)
-        GlasmioMenuItem("Unavailable", {}, enabled = false, backdrop = backdrop)
+        GlasmioMenuItem("Unavailable", {}, systemName = "nosign", enabled = false, backdrop = backdrop)
         GlasmioMenuItem("Delete", { selection = "Delete"; close() }, destructive = true, systemName = "trash", backdrop = backdrop)
     }
     if (nestedMenu) {
         GlasmioCascadingMenu(
             anchorBounds = nestedAnchor.bounds,
             menuAnchorState = nestedAnchor,
+            headerActions = listOf(
+                GlasmioCascadingMenuItem("First", systemName = "arrowshape.left", onClick = { selection = "First" }),
+                GlasmioCascadingMenuItem("Next", systemName = "arrowshape.left.arrowshape.right", onClick = { selection = "Next" }),
+                GlasmioCascadingMenuItem("Last", systemName = "arrowshape.right", onClick = { selection = "Last" }),
+            ),
             items = listOf(
                 GlasmioCascadingMenuItem("Sort By", systemName = "arrow.up.arrow.down", children = listOf(
                     GlasmioCascadingMenuItem("Name", onClick = { selection = "Name" }),
