@@ -84,6 +84,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachReversed
@@ -703,6 +704,7 @@ fun <T : Any> GlasmioNavDisplay(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .zIndex(if (tabKey == targetEntryKey) 1f else 0f)
+                                    .then(if (!active) Modifier.clearAndSetSemantics {} else Modifier)
                                     .layout { measurable, constraints ->
                                         if (!active) {
                                             layout(0, 0) {}

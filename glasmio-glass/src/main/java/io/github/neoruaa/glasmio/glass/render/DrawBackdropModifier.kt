@@ -494,9 +494,10 @@ private class DrawBackdropNode(
     private val layoutLayerBlock: GraphicsLayerScope.() -> Unit = {
         // The native background owns its SDF coverage, including the exterior key/fill strip.
         // Clip foreground explicitly below instead of cropping the entire control layer.
+        val currentShape = shapeProvider.innerShape
         clip = !completedLayout &&
-            !shapeProvider.shape.createOutline(size, requireLayoutDirection(), this).needsConcaveClip()
-        shape = shapeProvider.shape
+            !resolveOutline(currentShape, size, requireLayoutDirection(), this).needsConcaveClip()
+        shape = currentShape
         compositingStrategy = if (completedLayout) androidx.compose.ui.graphics.CompositingStrategy.Auto
             else androidx.compose.ui.graphics.CompositingStrategy.Offscreen
     }
@@ -822,7 +823,7 @@ private class DrawBackdropNode(
                 this@draw.drawContent()
                 onDrawFront?.invoke(this)
             }
-        } else if (resolveOutline(shapeProvider.shape, size, layoutDirection, this).needsConcaveClip()) {
+        } else if (resolveOutline(shapeProvider.innerShape, size, layoutDirection, this).needsConcaveClip()) {
             // The hardware outline clip can omit protrusions from concave shapes.
             withForegroundClip {
                 onDrawBehind?.invoke(this)
@@ -893,7 +894,7 @@ private class DrawBackdropNode(
         val canvas = drawContext.canvas
         canvas.save()
         try {
-            when (val outline = resolveOutline(shapeProvider.shape, size, layoutDirection, this)) {
+            when (val outline = resolveOutline(shapeProvider.innerShape, size, layoutDirection, this)) {
                 is Outline.Rectangle -> canvas.clipRect(outline.rect)
                 is Outline.Rounded -> {
                     // Preserve stable geometry's path generation so HWUI can reuse its
