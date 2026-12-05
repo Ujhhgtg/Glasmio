@@ -91,7 +91,22 @@ subprojects {
                         }
                     }
                 }
-                repositories { maven { name = "staging"; url = rootProject.layout.buildDirectory.dir("maven").get().asFile.toURI() } }
+                repositories {
+                    mavenLocal()
+                    maven {
+                        name = "ujhhgtgMvn"
+                        url = uri("https://mvn.pkgs.ujhhgtg.dev/")
+                        credentials {
+                            username = providers.gradleProperty("ujhhgtgMvnUsername")
+                                .orElse(providers.environmentVariable("UJHHGTG_MVN_USERNAME"))
+                                .orNull
+                            password = providers.gradleProperty("ujhhgtgMvnPassword")
+                                .orElse(providers.environmentVariable("UJHHGTG_MVN_PASSWORD"))
+                                .orNull
+                        }
+                    }
+                    maven { name = "staging"; url = rootProject.layout.buildDirectory.dir("maven").get().asFile.toURI() }
+                }
             }
             configure<SigningExtension> {
                 val key = providers.environmentVariable("MAVEN_SIGNING_KEY").orNull

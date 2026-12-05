@@ -6,7 +6,6 @@ import io.github.neoruaa.glasmio.glass.render.ProvideGlassMaterialContext
 import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 
 import io.github.neoruaa.glasmio.core.*
-import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.glass.render.BackdropLuminance
 import io.github.neoruaa.glasmio.glass.render.LocalBackdropLuminance
 import io.github.neoruaa.glasmio.glass.render.rememberBackdropLuminance
@@ -41,6 +40,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.ProvidedValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,6 +132,15 @@ enum class GlassSurfaceStyle {
 
 val LocalGlassSurfaceStyle = staticCompositionLocalOf { GlassSurfaceStyle.Navigation }
 val LocalGlassSurfaceBrightness = staticCompositionLocalOf { 0f }
+
+/** Optional bridge to glasmio-icons' LocalSfToolbarSymbols so glasmio-glass works without glasmio-icons. */
+@Suppress("UNCHECKED_CAST")
+private val OptionalLocalSfToolbarSymbols: ProvidableCompositionLocal<Boolean>? by lazy {
+    runCatching {
+        val cls = Class.forName("io.github.neoruaa.glasmio.icons.SfSymbolKt")
+        cls.getMethod("getLocalSfToolbarSymbols").invoke(null) as? ProvidableCompositionLocal<Boolean>
+    }.getOrNull()
+}
 
 /** Adapt semantic foreground roles without changing the environment used by hysteresis. */
 internal fun adaptiveGlassContentColors(
@@ -1034,6 +1044,9 @@ fun GlassSurface(
     material: NavigationGlassMaterial? = null,
     frostRadius: Dp? = null,
     preserveBackdropColors: Boolean = false,
+    externalHighlight: InteractiveHighlight? = null,
+    externalInteractiveLift: Boolean = false,
+    onPressTransformChanged: ((scaleX: Float, scaleY: Float, translationX: Float, translationY: Float) -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalGlassColors.current
@@ -1056,18 +1069,20 @@ fun GlassSurface(
     val navigationFlexSize = remember(nativeNavigationFlex) {
         if (nativeNavigationFlex) mutableStateOf(Size.Zero) else null
     }
-    val interactiveHighlight = remember(animationScope, navigationFlexSize, density) {
-        InteractiveHighlight(animationScope = animationScope).apply {
-            pressAnimationSpec = navigationFlexSize?.let { measuredSize ->
-                { pressed ->
-                    val longDimension = measuredSize.value.maxDimension / density.density
-                    val progress = if (longDimension < 120f) 0.0
-                    else ((longDimension.toDouble() - 44.0) / 116.0).coerceIn(0.0, 1.0)
-                    val response = if (pressed) .262 + (.314 - .262) * progress
-                    else .4 + (.36 - .4) * progress
-                    val damping = if (pressed) .625f else (.375 + (.6 - .375) * progress).toFloat()
-                    spring(damping, (4.0 * PI * PI / (response * response)).toFloat(), .001f)
-                }
+    val ownedHighlight = remember(animationScope) {
+        InteractiveHighlight(animationScope = animationScope)
+    }
+    val interactiveHighlight = externalHighlight ?: ownedHighlight
+    interactiveHighlight.pressAnimationSpec = remember(navigationFlexSize, density) {
+        navigationFlexSize?.let { measuredSize ->
+            { pressed: Boolean ->
+                val longDimension = measuredSize.value.maxDimension / density.density
+                val progress = if (longDimension < 120f) 0.0
+                else ((longDimension.toDouble() - 44.0) / 116.0).coerceIn(0.0, 1.0)
+                val response = if (pressed) .262 + (.314 - .262) * progress
+                else .4 + (.36 - .4) * progress
+                val damping = if (pressed) .625f else (.375 + (.6 - .375) * progress).toFloat()
+                spring(damping, (4.0 * PI * PI / (response * response)).toFloat(), .001f)
             }
         }
     }
@@ -1148,18 +1163,20 @@ fun GlassSurface(
     // Keep the material/effect nodes stable while each draw still invokes the current owner.
     val currentPressHighlight = rememberUpdatedState(pressHighlight)
     val currentVisualBoundsChanged = rememberUpdatedState(onVisualBoundsChanged)
+    val currentPressTransformChanged = rememberUpdatedState(onPressTransformChanged)
     val pressProgressState = remember(interactiveHighlight) {
         derivedStateOf(structuralEqualityPolicy()) {
             currentPressHighlight.value?.invoke()?.progress ?: interactiveHighlight.pressProgress
         }
     }
     val shapeProvider = remember(shape) { { shape } }
-    val pressTransform: GraphicsLayerScope.() -> Unit = remember(interactiveHighlight, toolbarMember, onClick != null, nativeNavigationFlex) {
+    val hasButtonLift = onClick != null || externalInteractiveLift
+    val pressTransform: GraphicsLayerScope.() -> Unit = remember(interactiveHighlight, toolbarMember, hasButtonLift, nativeNavigationFlex) {
         {
             if (toolbarMember != null) toolbarMember.applyPressTransform(this) else applyGlassDragScale(
                 pressProgress = interactiveHighlight.pressProgress,
                 offset = interactiveHighlight.offset,
-                nativeButtonLift = onClick != null,
+                nativeButtonLift = hasButtonLift,
                 allowPressOvershoot = nativeNavigationFlex,
             )
         }
@@ -1167,6 +1184,7 @@ fun GlassSurface(
     val dragScaleLayerBlock: GraphicsLayerScope.() -> Unit = remember(pressTransform, interactiveHighlight) {
         {
             pressTransform()
+            currentPressTransformChanged.value?.invoke(scaleX, scaleY, translationX, translationY)
             currentVisualBoundsChanged.value?.invoke(
                 Rect(
                     size.width * (1f - scaleX) / 2f + translationX,
@@ -1350,7 +1368,7 @@ fun GlassSurface(
                 .then(
                     if (sharesToolbarSurface || sharesContactSurface) Modifier
                     else if (pressHighlight != null) externalHighlightModifier
-                    else if (onClick != null && enabled) interactiveHighlight.modifier else Modifier,
+                    else if ((onClick != null || externalHighlight != null) && enabled) interactiveHighlight.modifier else Modifier,
                 )
                 .then(
                     if (onClick != null) {
@@ -1398,15 +1416,18 @@ fun GlassSurface(
                     materialContext.colors.copy(content = contentColor)
                 }
                 ProvideGlassMaterialContext(materialContext) {
-                CompositionLocalProvider(
-                    LocalGlassColors provides contentColors,
-                    LocalContentColor provides contentColor,
-                    LocalGlassContentColor provides contentColor,
-                    LocalSfToolbarSymbols provides toolbarSymbols,
-                    LocalIosToolbarActionGroup provides null,
-                    LocalToolbarActionSeparation provides null,
-                    LocalBottomControlContact provides null,
-                ) {
+                val providedLocals = remember(contentColors, contentColor, toolbarSymbols) {
+                    ArrayList<ProvidedValue<*>>(7).apply {
+                        add(LocalGlassColors provides contentColors)
+                        add(LocalContentColor provides contentColor)
+                        add(LocalGlassContentColor provides contentColor)
+                        OptionalLocalSfToolbarSymbols?.let { add(it provides toolbarSymbols) }
+                        add(LocalIosToolbarActionGroup provides null)
+                        add(LocalToolbarActionSeparation provides null)
+                        add(LocalBottomControlContact provides null)
+                    }.toTypedArray()
+                }
+                CompositionLocalProvider(*providedLocals) {
                     if (accentDetailAction) {
                         Box(
                             modifier = Modifier.graphicsLayer {

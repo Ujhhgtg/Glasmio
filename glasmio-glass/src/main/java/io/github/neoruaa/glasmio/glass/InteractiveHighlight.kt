@@ -73,6 +73,14 @@ class InteractiveHighlight(
         }
     }
 
+    fun movePress(position: Offset) {
+        if (isPressed && !pressCancelled) {
+            animationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                positionAnimation.snapTo(position)
+            }
+        }
+    }
+
     fun endPress() {
         isPressed = false
         if (!pressCancelled) animationScope.launch {
