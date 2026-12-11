@@ -319,8 +319,9 @@ fun GlasmioAdaptiveNavigationScaffold(
     val backdrop = contentBackdrop ?: rememberLayerBackdrop()
     val placement = remember { SidebarPlacement() }
     val consumed = remember(progress, coordinator) { SidebarConsumedInsets {
+        if (placement.overlays) return@SidebarConsumedInsets 0
         val p = if (coordinator.usesTabMorph) native.contentInsetProgress else progress.value.coerceIn(0f, 1f)
-        if (placement.overlays) 0 else (placement.width * p).roundToInt()
+        (placement.width * p).roundToInt()
     } }
     val contentBoundsInWindow = {
         val origin = coordinator.hostOrigin
@@ -350,6 +351,12 @@ fun GlasmioAdaptiveNavigationScaffold(
     val colors = LocalGlassColors.current
     val focusManager = LocalFocusManager.current
     var sidebarHasFocus by remember { mutableStateOf(false) }
+    val hasScrimProgress = remember(usesTabMorph, native, progress) {
+        derivedStateOf {
+            val fraction = if (usesTabMorph) native.contentInsetProgress else progress.value
+            fraction > 0f
+        }
+    }
     LaunchedEffect(open) { if (!open && sidebarHasFocus) focusManager.clearFocus() }
     DisposableEffect(state, layout) {
         onDispose { state.tabBarBounds.value = null }
@@ -427,18 +434,27 @@ fun GlasmioAdaptiveNavigationScaffold(
             val overlay = width - paneWidth < 320.dp.roundToPx()
             placement.width = paneWidth
             placement.overlays = overlay
-            val p = if (usesTabMorph) native.contentInsetProgress else progress.value.coerceIn(0f, 1f)
+            val showScrim = overlay && hasScrimProgress.value
             val body = measurables[0].measure(Constraints.fixed(width, height))
-            val scrim = measurables[1].measure(Constraints.fixed(if (overlay && p > 0f) width else 0, height))
+            val scrim = measurables[1].measure(Constraints.fixed(if (showScrim) width else 0, height))
             val primary = measurables[2].measure(Constraints.fixed(paneWidth, height))
             val morph = measurables[3].measure(Constraints.fixed(width, height))
             val foreground = measurables[4].measure(Constraints.fixed(width, height))
             layout(width, height) {
                 body.placeRelative(0, 0)
-                if (overlay && p > 0f) scrim.placeRelative(0, 0)
+                if (showScrim) {
+                    scrim.placeRelative(0, 0)
+                }
                 if (usesTabMorph) {
-                    if (native.expanded || native.running) primary.placeRelative(0, 0)
-                } else if (p > 0f) primary.placeRelative(((p - 1f) * paneWidth).roundToInt(), 0)
+                    if (native.expanded || native.running) {
+                        primary.placeRelative(0, 0)
+                    }
+                } else {
+                    val fraction = progress.value.coerceIn(0f, 1f)
+                    if (fraction > 0f) {
+                        primary.placeRelative(((fraction - 1f) * paneWidth).roundToInt(), 0)
+                    }
+                }
                 morph.place(0, 0)
                 foreground.place(0, 0)
             }

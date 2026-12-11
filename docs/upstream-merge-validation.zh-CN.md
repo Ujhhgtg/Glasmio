@@ -1,3 +1,31 @@
+# `8cd9a94` 上游合并验证
+
+本次将 `NEORUAA/Glasmio` 的 `main`（`8cd9a9416a3a57dad41dc43f5d4c4137d9006e13`，5 个提交）合并到本地 `6d593fc`。上游包含 Compose 动画状态读取优化（#20）、自适应玻璃渲染开销缩减、侧边栏内容延伸修正、Sheet 滚动与控件镜头覆盖层（`ControlLensOverlay` / `ControlLensBackground`）改进，以及颜色选择器布局与不透明度滑块重构。
+
+## 冲突处理与回归修复
+
+- **冲突合并**：
+  - `GlassSurface.kt` 同时保留本地 `OptionalLocalSfToolbarSymbols` 桥接与上游 `LightGlassForegroundPalette` / `DarkGlassForegroundPalette`。
+  - `GlassBottomBar.kt` 采用上游 `PlaceControlLens` 外层定位容器与 `HorizontalNavigationIndicator` tag，并在内层保留本地 `GlasmioNavigationLiftedLens` tag。
+  - `GlasmioAdaptiveSlider.kt` 接入上游 `PlaceControlLens` 覆盖层，同时保留本地连续胶囊背景与字形过渡。
+  - `IosSheets.kt` 采用上游 `dragFromHeader` 拖拽归属拆分（`sheetDragModifier`），并继续保留本地 `startDragImmediately = false` 避免打开动画尾段误吞点击。
+- **Sheet 材质静态局部重组退化修复**：上游 `c4101d5` 在 `IosOverlays.kt` 中随 `exportsMaterial` 动态切换 `lensBackdrop` 并提供给两个 `staticCompositionLocalOf`（`LocalSheetLensBackdrop` / `LocalGlassBackdrop`），导致 `sheetMaterialUpdatesOnlyRecomposeMaterialReaders` 在材质过渡时重整无关子树。改用实例稳定的 `LiveSheetLensBackdrop` 代理读取当前背景色与导出状态，彻底消除整树重组。
+- **浅色 Sheet 表面与颜色选择器测试同步**：
+  - 按上游 `c4101d5` 新增的 `lightSheetTableFill` 浅色表底色更新 `NavigationRenderingTest.sheetForegroundSurvivesTheGlassToOpaqueDetentAndBack` 与本地 `SheetTransitionTest`。
+  - 按上游 `8cd9a94` 将 `IosColorPicker` 的 Sheet `PaneTitle` 设为传入 `title` 及新版 `IosOpacitySlider` 语义更新本地 `ColorPickerSheetHeightTest`。
+
+## 验证结果
+
+- Debug、Release、AndroidTest APK、全模块 `lintDebug` 与 `:sample:lintVitalRelease` 全部通过。
+- 全模块 JVM 单元测试共 212 项：**209 项通过**，3 项原有跳过，零失败。
+- API 37、1080×2400、host GPU 的 `via-api37-16k` 模拟器：
+  - `:glasmio-ui:connectedDebugAndroidTest` 共 85 项：**85/85 全部通过**，零失败。
+  - `:sample:connectedDebugAndroidTest` 共 139 项：**137 项通过**，2 项因缺少宿主 SF Pro 字体触发 `AssumptionViolatedException` 跳过，零失败（`LiveSheetLensBackdrop` 修复后亦复验了 11 项 Sample Sheet/ColorPicker 用例全部通过）。
+
+完整日志保存在 [本地验证目录](../.local-research/upstream-merge-20261211/)。以下保留历史合并记录。
+
+---
+
 # `bf1737a` 上游合并验证
 
 本次将 `NEORUAA/Glasmio` 的 `main`（`bf1737a30857abbab9b92516d003aa07d0a409fc`，26 个提交）合并到本地 `406d995`。上游新增 `Horizontal` 底部导航栏与系统栏边距适配、级联菜单长按与图标字重动画、`GlasmioMenuSwitchItem`、可配置的 `GlasmioSwitchPreference` 整行交互、搜索控制玻璃融合、滑块采样对齐及列表/选项行间距统一。

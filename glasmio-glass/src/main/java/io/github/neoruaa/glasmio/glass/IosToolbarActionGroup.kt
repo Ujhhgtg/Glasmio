@@ -609,19 +609,31 @@ fun GlasmioToolbarActionHost(
     content: @Composable () -> Unit,
 ) {
     val appearance = LocalGlassAppearance.current
-    val styleProgress by animateFloatAsState(
+    val styleProgress = animateFloatAsState(
         targetValue = if (style == GlasmioToolbarActionStyle.Separated) 1f else 0f,
         // UIKit's .toolbar transaction override: Spring(duration: .416, bounce: .25).
         animationSpec = spring(dampingRatio = .75f, stiffness = 228.125102f),
         visibilityThreshold = .0005f,
         label = "ToolbarActionSeparation",
     )
-    // Keep the spring's velocity and small geometric overshoot on interrupted retargets.
-    val progress = rememberUpdatedState(separationProgress?.coerceIn(0f, 1f) ?: styleProgress)
+    val explicitProgress = rememberUpdatedState(separationProgress?.coerceIn(0f, 1f))
+    val progress = remember(styleProgress) {
+        object : State<Float> {
+            // Keep the spring's velocity and small geometric overshoot on interrupted retargets.
+            override val value: Float
+                get() = explicitProgress.value ?: styleProgress.value
+        }
+    }
+    val isMerged by remember(progress) { derivedStateOf { progress.value == 0f } }
     val density = LocalDensity.current
     val foregroundLayer = rememberGraphicsLayer()
-    val group = remember(density, foregroundLayer) {
-        ToolbarActionGroup(with(density) { 8.dp.toPx() }, density, progress, foregroundLayer)
+    val group = remember(density, foregroundLayer, progress) {
+        ToolbarActionGroup(
+            gap = with(density) { 8.dp.toPx() },
+            density = density,
+            separationProgress = progress,
+            foregroundLayer = foregroundLayer,
+        )
     }
     val contactMember = if (LocalBottomControlContact.current != null) {
         rememberBottomControlContactMember(
@@ -687,7 +699,7 @@ fun GlasmioToolbarActionHost(
         group.updateCoordinates(it)
         contactMember?.updateCoordinates(it)
     }.then(probeModifier)) {
-        runs.forEach { run -> key(if (presentationBounds != null && progress.value == 0f) group else run.first() to run.last()) {
+        runs.forEach { run -> key(if (presentationBounds != null && isMerged) group else run.first() to run.last()) {
             val surfaceLayer = rememberGraphicsLayer()
             DisposableEffect(group, run, surfaceLayer) {
                 onDispose { group.clearMenuSurface(run, surfaceLayer) }
@@ -899,6 +911,7 @@ class ToolbarActionGroup(
     private val foregroundOcclusion = Path()
 
     private val layoutRuns = derivedStateOf(structuralEqualityPolicy()) { calculateRuns() }
+    private val fullySeparated = derivedStateOf(structuralEqualityPolicy()) { separationProgress.value == 1f }
     private val connectedRuns = derivedStateOf(structuralEqualityPolicy()) {
         runs().flatMap { run ->
             val result = mutableListOf<MutableList<ToolbarActionMember>>()
@@ -948,7 +961,7 @@ class ToolbarActionGroup(
         if (leftSeparation == 0f && rightSeparation == 0f) {
             // The shared CASDF field can contain several disconnected skins. Retain its
             // owner throughout the spring, then restore independent controls at rest.
-            return if (separationProgress.value == 1f) 0f else 1f
+            return if (fullySeparated.value) 0f else 1f
         }
         return 1f - neckProgress(maxOf(separationProgress.value, leftSeparation, rightSeparation))
     }

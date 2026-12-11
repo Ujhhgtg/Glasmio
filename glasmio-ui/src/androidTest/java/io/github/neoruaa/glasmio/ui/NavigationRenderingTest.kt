@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -55,11 +56,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -165,6 +168,7 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.materializeNativeGlassAtlas
 import io.github.neoruaa.glasmio.glass.render.drawPlainBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawDirectBackdrop
 import io.github.neoruaa.glasmio.glass.render.sampleBackdropLuminance
 import io.github.neoruaa.glasmio.glass.render.rememberBackdropLuminance
 import io.github.neoruaa.glasmio.glass.render.rememberResolvedGlassMaterialContext
@@ -3924,6 +3928,103 @@ half4 main(half4 src, half4 dst) {
     }
 
     @Test
+    fun sheetControlLensSamplesTheBodyAboveTheClippedContentAndToolbar() {
+        org.junit.Assume.assumeTrue(io.github.neoruaa.glasmio.core.supportsLiquidGlassShaders())
+        val lifted = mutableStateOf(false)
+        compose.setContent {
+            GlasmioTheme {
+                GlasmioBackdropHost(
+                    modifier = Modifier.fillMaxSize(),
+                    sampledContent = { Box(Modifier.fillMaxSize().background(Color.Blue)) },
+                    overlayContent = {
+                        GlasmioBottomSheet(
+                            onDismissRequest = {},
+                            topBar = { Box(Modifier.fillMaxWidth().height(54.dp).background(Color.Red).testTag("sheet-toolbar")) },
+                            contentBackground = { Box(Modifier.fillMaxSize().background(Color.Green)) },
+                        ) {
+                            val backdrop = requireNotNull(LocalSheetLensBackdrop.current)
+                            val overlay = requireNotNull(rememberSheetControlLensOverlay())
+                            Box(
+                                Modifier.fillMaxWidth().padding(LocalGlasmioSheetContentPadding.current).height(24.dp).clipToBounds(),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                                Box(Modifier.size(24.dp).then(overlay.anchorModifier)) {
+                                    PlaceControlLens(overlay, active = { lifted.value }, visible = lifted.value) {
+                                        Box(Modifier.offset(y = (-24).dp).size(24.dp).clipToBounds().drawDirectBackdrop(backdrop))
+                                    }
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+        }
+
+        val toolbar = compose.onNodeWithTag("sheet-toolbar").assertIsDisplayed()
+        fun toolbarSample(): Color {
+            val pixels = toolbar.captureToImage().toPixelMap()
+            return pixels[pixels.width / 2, pixels.height - with(compose.density) { 12.dp.roundToPx() }]
+        }
+        assertEquals(Color.Red, toolbarSample())
+        compose.runOnIdle { lifted.value = true }
+        assertEquals(Color.Green, toolbarSample())
+    }
+
+    @Test
+    fun sheetControlLensUsesAllPaintedAncestorsAtItsPosition() {
+        val card = Color(0xFF272729)
+        val outer = Color.Red.copy(alpha = 0.5f)
+        val inner = Color.Green.copy(alpha = 0.5f)
+        compose.setContent {
+            GlasmioTheme(isDark = true, appearance = GlassAppearance(reduceTransparency = true)) {
+                GlasmioSheetSurface(backdrop = emptyBackdrop(), glassFraction = 0f, interactive = false) {
+                    Column(Modifier.padding(20.dp)) {
+                        SheetLensBackgroundProbe("sheet-source")
+                        GlasmioCard {
+                            Column(Modifier.padding(12.dp)) {
+                                SheetLensBackgroundProbe("card-source")
+                                Box(Modifier.glasmioControlBackground(outer).padding(8.dp)) {
+                                    Box(Modifier.glasmioControlBackground(inner).padding(8.dp)) {
+                                        SheetLensBackgroundProbe("nested-source")
+                                    }
+                                }
+                            }
+                        }
+                        GlasmioGroupedList {
+                            GlasmioListRow("Option", trailing = { SheetLensBackgroundProbe("grouped-source") })
+                        }
+                        Box(Modifier.glasmioGroupedListRowBackground(first = true, last = true).padding(12.dp)) {
+                            SheetLensBackgroundProbe("virtual-source")
+                        }
+                    }
+                }
+            }
+        }
+
+        for ((tag, expected) in listOf(
+            "sheet-source" to Color(0xFF1C1C1E),
+            "card-source" to card,
+            "nested-source" to inner.compositeOver(outer.compositeOver(card)),
+            "grouped-source" to card,
+            "virtual-source" to card,
+        )) {
+            val pixels = compose.onNodeWithTag(tag).captureToImage().toPixelMap()
+            val actual = pixels[pixels.width / 2, pixels.height / 2]
+            val error = maxOf(abs(actual.red - expected.red), abs(actual.green - expected.green), abs(actual.blue - expected.blue))
+            assertTrue("$tag sampled $actual, expected $expected", error < 3f / 255f)
+        }
+    }
+
+    @Composable
+    private fun SheetLensBackgroundProbe(tag: String) {
+        val source = rememberControlLensSource()
+        Box(
+            Modifier.size(24.dp).testTag(tag).then(source.modifier).clipToBounds()
+                .background(Color.Magenta).drawDirectBackdrop(source.backdrop),
+        )
+    }
+
+    @Test
     fun sheetRefractionKeepsEachCornerIndependentOfTheOtherRadii() {
         val direction = mutableStateOf(LayoutDirection.Ltr)
         val uniform = mutableStateOf<Float?>(null)
@@ -4096,13 +4197,14 @@ half4 main(half4 src, half4 dst) {
             assertTrue("The detent carrier must stay behind sheet content: fraction=$fraction, color=$foreground",
                 difference(foreground, marker) < .01f)
             val backplate = pixels[pixels.width / 2, pixels.height * 3 / 4]
+            val opaqueBackplate = lightSheetTableFill(0f)
             when {
                 fraction == 0f -> assertTrue("The expanded detent must retain its opaque backplate",
-                    difference(backplate, Color.White) < .01f)
+                    difference(backplate, opaqueBackplate) < .01f)
                 initialBackplate == null -> {
                     initialBackplate = backplate
                     assertTrue("The glass detent must sample the colored backdrop",
-                        difference(backplate, Color.White) > .04f)
+                        difference(backplate, opaqueBackplate) > .04f)
                 }
                 fraction == 1f -> assertTrue("Returning to glass must restore the sampled material",
                     difference(backplate, requireNotNull(initialBackplate)) < .01f)

@@ -104,7 +104,9 @@ import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.LocalGlassAdaptiveLuminanceRange
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberStaticLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
 import com.kyant.shapes.Capsule
 import io.github.neoruaa.glasmio.core.*
@@ -507,7 +509,7 @@ private fun SampleNavigation(
             state = adaptiveNavigation,
             contentBackdrop = navigationBackdrop,
             layout = navigationLayout,
-            extendContentUnderSidebar = currentRoute.value != "Materials" && currentRoute.value != "MaterialTab",
+            extendContentUnderSidebar = topTabs && currentRoute.value != "Materials" && currentRoute.value != "MaterialTab",
             sidebar = {
                 SampleSidebar(adaptiveNavigation, tabItems, selectedRoot, ::selectTab, ::selectComponent, { selectTab(SearchTab) })
             },
@@ -645,7 +647,9 @@ private fun SampleNavigation(
                                             }
                                         }
                                     }
-                                if (route != "Adaptive Glass" && !wallpaper) {
+                                if (route == "Adaptive Glass") {
+                                    AdaptiveGlassBackdropHost(overlay)
+                                } else if (!wallpaper) {
                                     // Declaring the uniform source lets moving glass keep its result.
                                     GlasmioBackdropHost(
                                         sampledColor = LocalGlassColors.current.groupedBackground,
@@ -655,14 +659,12 @@ private fun SampleNavigation(
                                 } else {
                                     GlasmioBackdropHost(
                                         modifier = Modifier.fillMaxSize(),
-                                        sampledContentClipped = wallpaper,
+                                        sampledContentClipped = true,
                                         sampledContent = { source ->
-                                            if (wallpaper) {
-                                                // The page background replays this image, including in modal captures.
-                                                SampleWallpaper(Modifier.drawWithContent {
-                                                    if (drawContext.graphicsLayer === source.graphicsLayer) drawContent()
-                                                }.graphicsLayer())
-                                            } else AdaptiveGlassBackdrop()
+                                            // The page background replays this image, including in modal captures.
+                                            SampleWallpaper(Modifier.drawWithContent {
+                                                if (drawContext.graphicsLayer === source.graphicsLayer) drawContent()
+                                            }.graphicsLayer())
                                         },
                                         overlayContent = overlay,
                                     )
@@ -1210,22 +1212,35 @@ private fun MaterialsDemo(layout: SamplePageLayout, onOpen: (String) -> Unit) {
 }
 
 @Composable
-private fun AdaptiveGlassBackdrop() {
-    val assets = LocalSampleAssets.current
-    Box(Modifier.fillMaxSize()) {
-        listOf(assets.lightWallpaper, assets.darkWallpaper).forEachIndexed { index, wallpaper ->
-            Image(
-                bitmap = wallpaper,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize().drawWithContent {
-                    val middle = (size.height * .5f).roundToInt().toFloat()
-                    clipRect(
-                        top = if (index == 0) 0f else middle,
-                        bottom = if (index == 0) middle else size.height,
-                    ) { this@drawWithContent.drawContent() }
-                },
-                contentScale = ContentScale.Crop,
-            )
+private fun AdaptiveGlassBackdropHost(overlayContent: @Composable BoxScope.(LayerBackdrop) -> Unit) {
+    val backdrop = rememberStaticLayerBackdrop()
+    GlasmioBackdropProvider(backdrop) {
+        Box(Modifier.fillMaxSize()) {
+            // The wallpaper draws identically in both scopes and has one recording owner.
+            Box(
+                Modifier.fillMaxSize()
+                    .layerBackdrop(backdrop, reuseContent = true)
+                    .trackBackdropPosition(backdrop),
+            ) {
+                val assets = LocalSampleAssets.current
+                Box(Modifier.fillMaxSize()) {
+                    listOf(assets.lightWallpaper, assets.darkWallpaper).forEachIndexed { index, wallpaper ->
+                        Image(
+                            bitmap = wallpaper,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize().drawWithContent {
+                                val middle = (size.height * .5f).roundToInt().toFloat()
+                                clipRect(
+                                    top = if (index == 0) 0f else middle,
+                                    bottom = if (index == 0) middle else size.height,
+                                ) { this@drawWithContent.drawContent() }
+                            },
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                }
+            }
+            overlayContent(backdrop)
         }
     }
 }
@@ -2010,6 +2025,7 @@ private fun SheetsDemo(layout: SamplePageLayout) {
         visible = sheet,
         skipPartiallyExpanded = false,
         onDismissRequest = { sheet = false },
+        prefersScrollingExpandsWhenScrolledToEdge = false,
         topBarBlurProgress = sheetEdgeProgress,
         topBar = {
             GlasmioSheetTopToolbar("Sheet", actions = {
@@ -2018,30 +2034,48 @@ private fun SheetsDemo(layout: SamplePageLayout) {
         },
     ) {
         val sheetPadding = LocalGlasmioSheetContentPadding.current
-        Column(Modifier.fillMaxWidth().weight(1f)) {
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), state = sheetListState, contentPadding = PaddingValues(
-            start = 16.dp, top = sheetPadding.calculateTopPadding() + 8.dp, end = 16.dp, bottom = 8.dp,
-        )) {
-            item {
-                GlasmioGroupedList {
-                    GlasmioListRow("Notifications", showTopSeparator = false, trailing = { GlasmioSwitch(checked, { checked = it }) })
-                    GlasmioListRow("Privacy", systemName = "lock", onClick = {})
-                    GlasmioListRow("Appearance", systemName = "circle.lefthalf.filled", onClick = {})
+        val doneHeight = GlasmioButtonDefaults.LargeHeight
+        val footerPadding = 16.dp
+        val bottomInset = sheetPadding.calculateBottomPadding()
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = sheetListState,
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = sheetPadding.calculateTopPadding() + 8.dp,
+                    end = 16.dp,
+                    bottom = bottomInset + doneHeight + footerPadding * 2,
+                ),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                item {
+                    GlasmioGroupedList {
+                        GlasmioListRow("Notifications", showTopSeparator = false, trailing = { GlasmioSwitch(checked, { checked = it }) })
+                        GlasmioListRow("Privacy", systemName = "lock", onClick = {})
+                        GlasmioListRow("Appearance", systemName = "circle.lefthalf.filled", onClick = {})
+                    }
                 }
-            }
-            item { Spacer(Modifier.height(24.dp)) }
-            item {
-                GlasmioGroupedList {
-                    repeat(20) { index ->
-                        GlasmioListRow("Item ${index + 1}", subtitle = if (index % 5 == 0) "Subtitle" else null,
-                            showTopSeparator = index > 0, onClick = {})
+                item {
+                    GlasmioGroupedList {
+                        repeat(20) { index ->
+                            GlasmioListRow("Item ${index + 1}", subtitle = if (index % 5 == 0) "Subtitle" else null,
+                                showTopSeparator = index > 0, onClick = {})
+                        }
                     }
                 }
             }
-        }
-        Box(Modifier.fillMaxWidth().padding(bottom = sheetPadding.calculateBottomPadding()).padding(16.dp)) {
-            GlasmioButton(onClick = { sheet = false }, modifier = Modifier.fillMaxWidth(), emphasis = GlassEmphasis.Prominent, size = GlasmioButtonSize.Large) { Text("Done") }
-        }
+            GlasmioButton(
+                onClick = { sheet = false },
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = bottomInset + footerPadding)
+                    .padding(horizontal = footerPadding)
+                    .fillMaxWidth(),
+                emphasis = GlassEmphasis.Prominent,
+                size = GlasmioButtonSize.Large,
+            ) {
+                Text("Done")
+            }
         }
     }
     GlasmioBottomSheet(visible = actionSheet, fitContent = true, onDismissRequest = { actionSheet = false }) {

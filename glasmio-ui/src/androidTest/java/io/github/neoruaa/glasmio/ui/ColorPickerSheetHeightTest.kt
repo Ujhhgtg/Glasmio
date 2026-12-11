@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -40,7 +41,7 @@ class ColorPickerSheetHeightTest {
     fun actualPickerModesResizeSmoothlyWithAnAnchoredAndInteractiveFooter() {
         var selectedColor by mutableStateOf(Color(0xFF0088FF))
         var commits = 0
-        val pane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Sheet")
+        val pane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Color picker fixture")
         rule.setContent {
             GlasmioTheme(isDark = false) {
                 GlasmioBackdropHost(
@@ -71,19 +72,14 @@ class ColorPickerSheetHeightTest {
 
         fun exerciseFooter(index: Int) {
             val opacityText = rule.onNodeWithText("OPACITY").fetchSemanticsNode().boundsInRoot
-            val percentage = rule.onNode(hasText("%", substring = true)).fetchSemanticsNode().boundsInRoot
-            val bounds = panel.fetchSemanticsNode().boundsInRoot
-            val dialog = rule.onNode(isDialog()).fetchSemanticsNode().boundsInRoot
-            val scale = bounds.width / dialog.width
-            val trackLeft = listOf("Grid", "Spectrum", "Sliders").minOf { label ->
-                rule.onNodeWithText(label).fetchSemanticsNode().boundsInRoot.left
-            }
-            val trackRight = percentage.left - 25f * density * scale
+            val sliderNode = rule.onNodeWithContentDescription("Opacity")
             val targetOpacity = if (index % 2 == 0) .35f else .65f
             val beforeOpacity = commits
-            panel.performTouchInput {
-                click(Offset(trackLeft + (trackRight - trackLeft) * targetOpacity - bounds.left,
-                    percentage.center.y - bounds.top))
+            sliderNode.performTouchInput {
+                val localWidth = width.toFloat()
+                val localKnob = minOf(34f * density, localWidth)
+                val localTravel = (localWidth - localKnob).coerceAtLeast(1f)
+                click(Offset(localKnob / 2f + localTravel * targetOpacity, centerY))
             }
             rule.waitForIdle()
             rule.runOnIdle {

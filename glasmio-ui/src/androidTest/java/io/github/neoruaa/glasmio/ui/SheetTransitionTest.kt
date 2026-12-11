@@ -114,7 +114,7 @@ class SheetTransitionTest {
             rule.runOnIdle { glassFraction = fraction }
             rule.waitForIdle()
             assertEquals(fraction, observedVibrancy, .0001f)
-            assertEquals(1f - fraction, observedTableAlpha, .005f)
+            assertEquals(lightSheetTableFill(fraction).alpha, observedTableAlpha, .005f)
         }
     }
 
@@ -157,7 +157,7 @@ class SheetTransitionTest {
                 observedVibrancy > .01f && observedVibrancy < .99f)
             repeat(8) {
                 rule.mainClock.advanceTimeByFrame()
-                assertEquals(1f, observedVibrancy + observedTableAlpha, .006f)
+                assertEquals(lightSheetTableFill(observedVibrancy).alpha, observedTableAlpha, .006f)
             }
         } finally {
             rule.mainClock.autoAdvance = true
