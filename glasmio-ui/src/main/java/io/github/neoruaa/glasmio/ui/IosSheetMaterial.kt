@@ -43,7 +43,7 @@ internal data class IosSheetMaterialContext(
     val groupedListStyle: GlasmioSheetGroupedListStyle = GlasmioSheetGroupedListStyle.Native,
     val directBackplateVisible: Boolean = true,
 ) {
-    val cellColor: Color get() = if (isDark) Color(0xFF2C2C2E) else Color.White
+    val cellColor: Color get() = if (isDark) Color(0xFF1C1C1E) else Color.White
     val separatorColor: Color get() = if (isDark) Color(0xFF545458).copy(alpha = 0.5f)
         else Color(0xFF3C3C43).copy(alpha = 0.12f)
     val secondaryLabelColor: Color get() = if (isDark) Color(0xFFEBEBF5).copy(alpha = 0.6f)
@@ -80,7 +80,6 @@ internal fun Modifier.sheetCellBackground(
     val vibrant = context.vibrancy.coerceIn(0f, 1f)
     if (context.groupedListStyle == GlasmioSheetGroupedListStyle.ToolbarTint) {
         // Paint once over the existing backplate, exactly like GlasmioSheetToolbarButton.
-        // The opaque large carrier and its native dismissal transition remain unchanged.
         val tint = context.cellColor.copy(alpha = 1f - vibrant * (1f - SheetGroupedListBackgroundAlpha))
         return drawBehind { drawRect(tint) }
     }

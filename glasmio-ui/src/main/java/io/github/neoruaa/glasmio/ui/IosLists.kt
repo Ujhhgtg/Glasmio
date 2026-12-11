@@ -4,6 +4,7 @@ import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.icons.*
 
+import androidx.annotation.RestrictTo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -60,8 +61,63 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 
 private val GroupedListRadius = 26.dp
+private val RegularListRowHeight = 52.dp
 private val GroupedListShape = ContinuousRoundedRectangle(GroupedListRadius)
 private val LocalGroupedListCoordinates = staticCompositionLocalOf<State<LayoutCoordinates?>?> { null }
+
+private val OptionRowIconSize = 24.dp
+private val OptionRowIconPadding = 3.dp
+
+/** Shared leading, label and trailing layout for list and preference rows. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+@Composable
+fun GlasmioOptionRow(
+    modifier: Modifier,
+    bodySizing: Modifier,
+    contentAlpha: Float,
+    showTopSeparator: Boolean,
+    leading: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    bodyVerticalPadding: Dp = 0.dp,
+    labelVerticalPadding: Dp = 0.dp,
+    labels: @Composable () -> Unit,
+    trailing: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier.padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leading != null) {
+            Box(Modifier.alpha(contentAlpha)) { leading() }
+            Spacer(Modifier.width(8.dp))
+        }
+        if (icon != null) {
+            Box(
+                Modifier.alpha(contentAlpha)
+                    .width(OptionRowIconSize + OptionRowIconPadding * 2)
+                    .padding(horizontal = OptionRowIconPadding),
+                contentAlignment = Alignment.Center,
+            ) { icon() }
+            Spacer(Modifier.width(12.dp))
+        }
+        Row(
+            Modifier.weight(1f)
+                .then(bodySizing)
+                .glasmioGroupedListSeparator(LocalGlassColors.current.separator, visible = showTopSeparator)
+                .alpha(contentAlpha)
+                .padding(vertical = bodyVerticalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                Modifier.weight(1f).padding(vertical = labelVerticalPadding),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                labels()
+            }
+            trailing()
+        }
+    }
+}
 
 /** Clips the group's measured bounds once. Paint its children with the no-argument row background. */
 fun Modifier.glasmioGroupedListClip(): Modifier = clip(GroupedListShape)
@@ -95,13 +151,15 @@ fun Modifier.glasmioGroupedListRowBackground(groupHeight: Dp, rowTop: Dp): Modif
     return glasmioGroupedListBackground(remember(groupHeight, rowTop) { GroupedListSlice(groupHeight, rowTop) })
 }
 
-// Two regular 52dp rows have fully extended corners. Taller groups have the same edge profile.
+// Keep the edge profile fully extended in the synthetic outline for virtual rows.
 private val FirstRegularGroupRow = GroupedListSlice(height = null, top = 0.dp)
 private val LastRegularGroupRow = GroupedListSlice(height = null, top = null)
 
 private class GroupedListSlice(private val height: Dp?, private val top: Dp?) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
-        val groupHeight = height?.roundToPx()?.toFloat() ?: maxOf(104.dp.toPx(), size.height + 52.dp.toPx())
+        val groupHeight = height?.roundToPx()?.toFloat() ?: maxOf(
+            (GroupedListRadius * 4).toPx(), size.height + RegularListRowHeight.toPx(),
+        )
         val rowTop = top?.roundToPx()?.toFloat() ?: (groupHeight - size.height)
         if (size.width <= 0f || size.height <= 0f || rowTop >= groupHeight) return@with Outline.Rectangle(Rect.Zero)
         val rowBounds = Rect(0f, 0f, size.width, size.height)
@@ -191,7 +249,7 @@ private fun Modifier.groupedListMaterial(shape: Shape): Modifier {
 @Composable
 fun GlasmioGroupedList(
     modifier: Modifier = Modifier,
-    // Disable the frame only when the parent already owns the grouped-cell material.
+    // Disable the frame when the parent or rows provide the grouped-cell background.
     framed: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -323,34 +381,25 @@ fun GlasmioListRow(
     showDisclosure: Boolean = onClick != null && trailing == null,
 ) {
     val colors = LocalGlassColors.current
-    val inSheet = LocalIosSheetMaterialContext.current != null
-    Row(
-        modifier
+    val icon: (@Composable () -> Unit)? = systemName?.let { name ->
+        { SfIcon(name, contentDescription = null, size = OptionRowIconSize, tint = colors.accent) }
+    }
+    GlasmioOptionRow(
+        modifier = modifier
             .fillMaxWidth()
-            .then(if (subtitleContent == null) Modifier.height(52.dp) else Modifier)
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
-            .padding(horizontal = if (inSheet) 20.dp else 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        leading?.let {
-            Box(Modifier.alpha(if (enabled) 1f else 0.4f)) { it() }
-            Spacer(Modifier.width(8.dp))
-        }
-        systemName?.let {
-            SfIcon(it, null, modifier = Modifier.alpha(if (enabled) 1f else 0.4f), size = 23.dp, tint = colors.accent)
-            Spacer(Modifier.width(12.dp))
-        }
-        Row(
-            Modifier.weight(1f)
-                .then(if (subtitleContent == null) Modifier.fillMaxHeight() else Modifier.heightIn(min = 68.dp))
-                .glasmioGroupedListSeparator(colors.separator, visible = showTopSeparator)
-                .alpha(if (enabled) 1f else 0.4f),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f).padding(vertical = if (subtitleContent == null) 0.dp else 12.dp)) {
-                titleContent()
-                subtitleContent?.invoke()
-            }
+            .then(if (subtitleContent == null) Modifier.height(RegularListRowHeight) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier),
+        bodySizing = if (subtitleContent == null) Modifier.fillMaxHeight() else Modifier.heightIn(min = 68.dp),
+        contentAlpha = if (enabled) 1f else 0.4f,
+        showTopSeparator = showTopSeparator,
+        leading = leading,
+        icon = icon,
+        labelVerticalPadding = if (subtitleContent == null) 0.dp else 12.dp,
+        labels = {
+            titleContent()
+            subtitleContent?.invoke()
+        },
+        trailing = {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -371,8 +420,8 @@ fun GlasmioListRow(
                     }
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -438,7 +487,7 @@ fun GlasmioListValuePill(
     }
 }
 
-/** Reveals independent actions beside the row, on the system secondary background. */
+/** Reveals independent actions beside an elevated row, over the surrounding surface. */
 @Composable
 fun GlasmioListSwipeActions(
     revealed: Boolean,
@@ -469,10 +518,8 @@ fun GlasmioListSwipeActions(
             if (towardRight) distance else 0f,
         )
     }
-    val colors = LocalGlassColors.current
-    val background = if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
-    val rowBackground = if (colors.isDark) Color.Black else Color.White
-    Layout(modifier = modifier.swipeBackExcluded().fillMaxWidth().clipToBounds().background(background), content = {
+    val rowBackground = LocalGlassColors.current.elevatedBackground
+    Layout(modifier = modifier.swipeBackExcluded().fillMaxWidth().clipToBounds(), content = {
         Row(
             Modifier.onSizeChanged { actionWidth = it.width }
                 .padding(start = if (actionsAtStart) 16.dp else 0.dp, end = if (actionsAtStart) 0.dp else 16.dp)

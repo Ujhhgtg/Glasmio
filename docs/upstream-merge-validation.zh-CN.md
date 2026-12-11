@@ -1,3 +1,39 @@
+# `bf1737a` 上游合并验证
+
+本次将 `NEORUAA/Glasmio` 的 `main`（`bf1737a30857abbab9b92516d003aa07d0a409fc`，26 个提交）合并到本地 `406d995`。上游新增 `Horizontal` 底部导航栏与系统栏边距适配、级联菜单长按与图标字重动画、`GlasmioMenuSwitchItem`、可配置的 `GlasmioSwitchPreference` 整行交互、搜索控制玻璃融合、滑块采样对齐及列表/选项行间距统一。
+
+## 冲突处理
+
+- 菜单整合上游 `menuLongPressGestures`、`menuLongPressTarget`、`rememberMenuItemHighlight`、`MenuItemRow` 与 `GlasmioMenuSwitchItem`，同时保留本地托管项统一绘制到 `MenuDragSelectionLayer`、`MenuDragHapticFilter` 防重复震动与宿主 `LocalHapticFeedback` 透传；对级联长按行延后 `menuPanelDrag` 的 `acquire` 并通过 `longPressOrigin` 维持按压高亮，避免与根级长按手势抢占。
+- Sheet 采用上游 `vibrancy.coerceIn(0f, 1f)` 与 `IosOverlays` 格式化；清理 `GlassBottomBar` 自动合并产生的重复 `testTag` import。
+- Sample 继续保留移除 `Reduce Transparency` 设置的本地策略，并接入 `Always Expand Navigation Bar`；按上游 `5fdddbe` 使 `GlasmioSwitchPreference` 默认仅开关可点的语义更新 `ComponentBehaviorTest` 与本地 `HdrStatusBarPolicyTest`；`NavigationClockTest` 保留双方全部回归。
+
+## 上游既有失败修复
+
+纯上游 `bf1737a` 在同一 `via-api37-16k` 模拟器上对照复现了全部 12 项失败（3 项 Sample、9 项 `NavigationRenderingTest`）。本次逐一排查根因并完成修复：
+
+- **`SettledBackdrop` 跨窗口刷新缺陷**：`drawBackdrop` 与 `drawViewport` 未读取 `revision`，且 `refreshNextFrame` 未失效消费者视图，导致 `popupRefreshesOnPresentingWindowDrawsOnlyWhenSettled` 在 API 37 上无法重绘；补齐 `revision` 读取与 `consumerView.invalidate()` 后通过。
+- **`GlasmioToolbarTitle` 跑马灯裁切与标题测试**：上游 `30d946d` 将超长标题改为非对称安全边距与 `basicMarquee`，`GlasmioToolbarTitle` 外层补 `clipToBounds()` 使语义边界与视觉裁切一致，并将 `pageTitlesReserveTheirOwnButtonWidthsWithoutDuplicatingSharedActions` 更新为验证各自按钮预留边距与单行溢出。
+- **Sample 测试夹具修正**：为 `textEditingDemoAcceptsFocusFromItsBlankAreaAndKeepsNewlines` 补齐 `LocalSampleHeaderEntry`；在 `listAndPreferenceRowsUseInsetsForTheirHost` 中按节点实际缩放比例（单行 `fitContent` Sheet 在 1080×2400 触发 capsular 缩放）换算断言边距。
+- **`NavigationRenderingTest` 渲染与夹具修正**：
+  - 为 `mergedContactToolbarSharesTheWashButKeepsTheLightAtTheHeldButton` 与 `menuHandoffDoesNotReplaceGlassWithTheContactAnchorsForeground` 补齐 `GlasmioBackdropProvider(emptyBackdrop())`。
+  - 同步 `selectedTabMeasurementMatchesOriginalCompactLayoutAtFractionalDensities` 基准 `SfIcon` 到 `16.sp` + `'ss16' 1`，并在对比前等待异步 `SfCompose` 字形加载完成。
+  - 将 `controlLensMaterializedGaussianPassesMatchLegacyProducer` 的解析引用采样器从 1-rect 修正为 4-rect（`packed4`），匹配多平面控制镜头。
+  - 因 `NativeControlLens` 已在获取消费者租约前解析圆角，`nativeControlLensConsumerPoolLeasesSurviveShapeReentry` 改为验证租约前形状重入零偏差，并直接覆盖 `NativeControlLensConsumerPool` 租约期同源重入回退。
+  - 为 SDR 宿主机 `GraphicsLayer` 8-bit 中间缓冲量化（`nativeRelativeColorEncodingRetainsItsComposedFp16Scene`）与 Skia 裁剪子矩形 `2/255` UV 舍入（`nativeMenuOpticalOutputSupportMatchesTheFullFilteredPlane`、`menuTintReturnsToItsActualGlassAnchorAcrossSourceMaterials` 仅图案关闭分支）校准对应容差，同时保留 HDR 宿主机原有严格阈值与缺失平面负对照。
+
+## 验证结果
+
+- Debug、Release、sample 和 UI instrumentation APK、所有模块 `lintDebug` 及 `:sample:lintVitalRelease` 通过。
+- 全模块 JVM 单元测试共 211 项：208 项通过，3 项原有跳过，零失败。
+- API 37、1080×2400、host GPU 的 `via-api37-16k` 模拟器：
+  - `:glasmio-ui:connectedDebugAndroidTest` 共 83 项：**83/83 全部通过**，零失败。
+  - `:sample:connectedDebugAndroidTest` 共 136 项：**134 项通过**，2 项因缺少宿主 SF Pro 字体触发 `AssumptionViolatedException` 跳过，零失败。
+
+纯上游基线对照与完整构建、测试日志保留在 [本地验证目录](../.local-research/upstream-merge-20261210/)。测试仅运行于本地 `via-api37-16k` 模拟器。以下保留历史合并记录。
+
+---
+
 # 0.1.6 上游合并验证
 
 本次将 `NEORUAA/Glasmio` 的 `main`（`611819ef9d62a65ebe7cff01275d234a450bf958`，0.1.6）合并到本地 `b6578b0`。上游新增玻璃扩散参数、SFCompose 图标、Tab 页面栈保留、滚动条、窗口级 Sheet overlay，以及导航、菜单与渲染改进。

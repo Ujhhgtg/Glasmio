@@ -42,6 +42,7 @@ class GlasmioMenuDragSelection internal constructor() {
     val isPanelOrigin: Boolean get() = sourcePanel != null
 
     var onRelease: ((Offset) -> Unit)? = null
+    var onPositionChanged: ((Offset?) -> Unit)? = null
 
     fun acquire(token: Any, origin: Offset, sourcePanel: Any? = null): Boolean {
         if (owner != null) return false
@@ -55,6 +56,7 @@ class GlasmioMenuDragSelection internal constructor() {
     fun move(token: Any, position: Offset) {
         if (owner !== token) return
         this.position = position
+        onPositionChanged?.invoke(position)
     }
 
     fun finish(token: Any, position: Offset? = null) {
@@ -65,6 +67,7 @@ class GlasmioMenuDragSelection internal constructor() {
         origin = null
         sourcePanel = null
         if (wasDragging && position != null) onRelease?.invoke(position)
+        if (wasDragging) onPositionChanged?.invoke(null)
     }
 }
 

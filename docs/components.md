@@ -161,7 +161,8 @@ Supply localized descriptions for icon-only actions and Stepper controls. Use `e
 
 `GlasmioSegmentedControl` keeps its 32 dp text layout by default. Set `height` and `itemContent`
 for taller icon segments; each pair's label remains its accessibility name. The content slot is
-rendered in both the optical source and the resting surface, so icons refract with the lens.
+rendered in both the optical source and the visible row, so icons refract with the lens. The
+indicator uses the bottom bar's glass and motion. Tapping another segment moves the lens on release.
 `selected = null` (or a value absent from `items`) shows no selected surface. Use
 `deferSelection = true` when a device must confirm a request: releasing a drag calls `onSelected`
 and returns the lens to the last external selection until `selected` changes.
@@ -295,6 +296,7 @@ fun PreferencesScreen() = ExampleHost {
                     title = { Text("Notifications") },
                     checked = notifications,
                     onCheckedChange = { notifications = it },
+                    switchContentDescription = "Notifications",
                 )
                 GlasmioEditTextPreference(
                     title = { Text("Display name") },
@@ -307,6 +309,10 @@ fun PreferencesScreen() = ExampleHost {
     }
 }
 ```
+
+`GlasmioSwitchPreference` defaults to switch-only interaction. Set
+`rowClickable = true` to enable whole-row toggling and press feedback.
+Use `switchContentDescription` to label the switch for accessibility.
 
 For independently measured bars, use `GlasmioScaffold` and pass its `PaddingValues` to `GlasmioListPage(contentPadding = padding)`. The list applies and consumes that padding once. Use `GlasmioPinnedPage` with `rememberGlasmioHeaderCollapse(gridState)` when the body is a lazy grid rather than a list; `rememberGlasmioGridCollapseProgress` is the legacy name for the same breakpoint-driven value. `rememberGlasmioHeaderScrollEdge` returns the continuous progress for a top bar material that must not pulse with the collapse.
 
@@ -325,9 +331,9 @@ separators attached to fixed list slots while the grabbed row moves.
 
 ## Menus
 
-The menu owns its popup lifecycle while the application owns `expanded`. Render actions through `GlasmioMenuItem` and invoke the supplied `close` callback after choosing an action. Nested actions can use `GlasmioCascadingMenuItem.children`.
+The menu owns its popup lifecycle while the application owns `expanded`. Render actions through `GlasmioMenuItem` and invoke the supplied `close` callback after choosing an action. Nested actions can use `GlasmioCascadingMenuItem.children`. Tap or long-press the submenu trigger to open it, and tap or long-press its heading to collapse it.
 
-`GlasmioCascadingMenu.itemHeight` and `separatorHeight` select row and section geometry without changing the default 44/12 dp menu. The Edit Menu uses Apple's 40/21 dp variant, with 60 dp for the explicit two-line Paste and Match Style row. `viewportBounds` constrains expanded menus in window pixels; their contents scroll when that viewport is shorter than the menu.
+`GlasmioCascadingMenu.itemHeight` and `separatorHeight` select row and section geometry. The defaults are 44 dp per row and 20 dp per separator. The Edit Menu uses Apple's 40/21 dp variant, with 60 dp for the explicit two-line Paste and Match Style row. `viewportBounds` constrains expanded menus in window pixels; their contents scroll when that viewport is shorter than the menu.
 
 Pop-up Buttons and Cascading Menus use the native source-preview morph by default.
 Inline Pop-up labels inherit the host's body typography, including font family,
@@ -535,7 +541,19 @@ when no navigation host owns dismissal. Use
 
 `GlasmioNavigationBarWithTrailingItem` shares that contract and adds one caller-owned `trailingItem`. With `detachTrailingItem = true`, it occupies a separate icon-only capsule; with `false`, its expanded form is a normal item with its icon and label in the main capsule. Compact mode gives the trailing role its own icon-only button in either configuration. The main and trailing geometries use the same compact progress and spring, preserving the supplied key and `onSelected` callback through retargeting. The wrapper owns their `BottomNavigationContact`; supply outer padding and window insets on its modifier.
 
+`GlasmioNavigationBarStyle.Horizontal` uses the same 44 dp capsule height as
+`GlasmioTabBar`. The icon and label sit side by side at the cascading menu's
+header sizes: a 20 dp icon and `IosTypography.footnote` (13 sp at default type
+size) at weight 400. Each selection capsule matches its tab width, with 8 dp
+before the icon, 6 dp between icon and label, and 12 dp after the label. The joined
+bar is content-sized and centered.
+When the auxiliary item separates, the main and auxiliary capsules sit at the
+logical start and end of the available width, with RTL mirroring their positions.
+
 `onItemBoundsChanged` reports the visible item's measured bounds in window pixels in either presentation. A host can pass a search item's rectangle to `GlasmioFloatingSearch(sourceBoundsInWindow = ...)` so its opening capsule starts at that actual item. The source is frozen for the open/close cycle, while routes, selection and the search query remain caller-owned.
+
+The bottom search field and its close button share a glass contact surface by default.
+Pass `glassFusion = false` to `GlasmioFloatingSearch` or a standalone `GlasmioSearchToolbar` for separate glass surfaces.
 
 `rememberGlasmioNavigationScrollState(listState)` supplies a non-consuming `nestedScrollConnection`,
 `compactProgress`, `scrollHintProgress`, and `expand()`. Attach the connection above the active list

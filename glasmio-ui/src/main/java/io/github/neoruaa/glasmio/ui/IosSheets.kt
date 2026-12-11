@@ -457,7 +457,8 @@ fun GlasmioBottomSheet(
                         )
                     }
                 }
-                val glass = remember(sheetState, contentSized) { Animatable(if (contentSized || !sheetState.skipPartiallyExpanded) 1f else 0f) }
+                val glass = remember(sheetState) { Animatable(1f) }
+                val glassFractionProvider = remember(glass) { { glass.value } }
                 val largeBackground by remember(frame) {
                     derivedStateOf(structuralEqualityPolicy()) { frame.value.expansionProgress > 0.5f }
                 }
@@ -468,9 +469,10 @@ fun GlasmioBottomSheet(
                     }
                 }
                 val closing = controllerTop != null && sheetState.targetValue == GlasmioSheetValue.Hidden
-                LaunchedEffect(largeBackground, closing) {
+                val targetGlassFraction = if (largeBackground && !closing && sheetState.isVisible) 0f else 1f
+                LaunchedEffect(targetGlassFraction) {
                     glass.animateTo(
-                        if (largeBackground && !closing) 0f else 1f,
+                        targetGlassFraction,
                         if (controllerTop != null) IosSheetPresentationMotion else IosSheetMotion.materialSpringSpec(),
                     )
                 }
@@ -523,7 +525,7 @@ fun GlasmioBottomSheet(
                 val dragInteractions = remember { SheetDragInteractions() }
                 val contentMaterial = IosSheetMaterialContext(
                     isDark = colors.isDark,
-                    vibrancy = glass.value,
+                    vibrancy = glass.value.coerceIn(0f, 1f),
                     groupedListStyle = LocalGlasmioSheetGroupedListStyle.current,
                     directBackplateVisible = contentBackground == null && topBarBlurProgress <= 0.001f,
                 )
@@ -584,7 +586,7 @@ fun GlasmioBottomSheet(
                     shapeProvider = { shapeState.value },
                     applyDragScale = false,
                     interactive = false,
-                    glassFractionProvider = { glass.value },
+                    glassFractionProvider = glassFractionProvider,
                 ) {
                     val chromeBackdrop = rememberLayerBackdrop()
                     val chromeColors = LocalGlassColors.current

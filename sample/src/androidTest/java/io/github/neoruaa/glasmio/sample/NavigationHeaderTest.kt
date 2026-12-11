@@ -768,11 +768,12 @@ class NavigationHeaderTest {
         fun title(page: String) = rule.onNode(
             hasText(if (page == "A") titleA else titleB) and hasAnyAncestor(hasTestTag("width-title-$page")),
         )
-        fun assertOneEllipsizedLine(page: String) {
+        fun assertSingleLineOverflow(page: String, reservedWidth: Float) {
             val layouts = mutableListOf<TextLayoutResult>()
             title(page).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertEquals(1, layouts.single().lineCount)
-            assertTrue("Long page titles must ellipsize inside the reserved space", layouts.single().isLineEllipsized(0))
+            assertTrue("Long page titles must overflow on one line inside the reserved space",
+                layouts.single().size.width > reservedWidth)
         }
         rule.waitForIdle()
         val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
@@ -780,15 +781,15 @@ class NavigationHeaderTest {
         val actionGap = with(rule.density) { 8.dp.toPx() }
         val leadingA = rule.onNodeWithContentDescription("Leading A").fetchSemanticsNode().boundsInRoot.width
         val trailingA = rule.onNodeWithContentDescription("Trailing A").fetchSemanticsNode().boundsInRoot.width
-        fun assertCentered(page: String, leading: Float, trailing: Float) {
+        fun assertReserved(page: String, leading: Float, trailing: Float) {
             val text = title(page).fetchSemanticsNode().boundsInRoot
-            val side = pageInset + maxOf(leading, trailing) + actionGap
-            assertEquals("The title must clear its own wider button side", root.left + side, text.left, 2f)
-            assertEquals(root.right - side, text.right, 2f)
-            assertEquals("Centered titles keep equal visible edge insets", root.center.x, text.center.x, 1f)
-            assertOneEllipsizedLine(page)
+            val expectedLeft = root.left + pageInset + leading + actionGap
+            val expectedRight = root.right - pageInset - trailing - actionGap
+            assertEquals("The title must clear its own leading button", expectedLeft, text.left, 2f)
+            assertEquals("The title must clear its own trailing button", expectedRight, text.right, 2f)
+            assertSingleLineOverflow(page, expectedRight - expectedLeft)
         }
-        assertCentered("A", leadingA, trailingA)
+        assertReserved("A", leadingA, trailingA)
         assertEquals("A title must not compose copies of the shared actions", 2, mountsByPage["A"])
         rule.mainClock.autoAdvance = false
         rule.runOnUiThread {
@@ -798,8 +799,8 @@ class NavigationHeaderTest {
         val leadingB = rule.onNodeWithContentDescription("Leading B").fetchSemanticsNode().boundsInRoot.width
         val trailingB = rule.onNodeWithContentDescription("Trailing B").fetchSemanticsNode().boundsInRoot.width
         assertTrue("The fixture must exercise different natural button widths", maxOf(leadingB, trailingB) > maxOf(leadingA, trailingA) + actionGap)
-        assertCentered("A", leadingA, trailingA)
-        assertCentered("B", leadingB, trailingB)
+        assertReserved("A", leadingA, trailingA)
+        assertReserved("B", leadingB, trailingB)
         assertEquals(2, mountsByPage["A"])
         assertEquals("The incoming title must not remount its buttons", 2, mountsByPage["B"])
         rule.onAllNodesWithContentDescription("Leading A").assertCountEquals(0)
@@ -810,8 +811,8 @@ class NavigationHeaderTest {
         val leadingTitle = title("B").fetchSemanticsNode().boundsInRoot
         assertEquals(root.left + pageInset + leadingB + actionGap, leadingTitle.left, 2f)
         assertEquals(root.right - pageInset - trailingB - actionGap, leadingTitle.right, 2f)
-        assertCentered("A", leadingA, trailingA)
-        assertOneEllipsizedLine("B")
+        assertReserved("A", leadingA, trailingA)
+        assertSingleLineOverflow("B", leadingTitle.right - leadingTitle.left)
         rule.onNodeWithText("Subtitle B").assertIsDisplayed()
     }
 

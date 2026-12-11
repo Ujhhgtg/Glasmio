@@ -22,9 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.semantics.Role
-import androidx.compose.runtime.rememberCoroutineScope
 import com.kyant.capsule.ContinuousRoundedRectangle
-import io.github.neoruaa.glasmio.glass.InteractiveHighlight
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -100,9 +98,11 @@ private val SubmenuOpenGeometry = submenuSpring(dampingRatio = 0.85f, responseSe
 private val SubmenuCloseGeometry = submenuSpring(dampingRatio = 1f, responseSeconds = 0.40f)
 private val SubmenuOpenAppearance = submenuSpring(dampingRatio = 1f, responseSeconds = 0.20f)
 private val SubmenuCloseAppearance = submenuSpring(dampingRatio = 1f, responseSeconds = 0.50f)
+private const val SubmenuNavigationDelayMillis = 500L
 private val HeaderActionIconSpacing = 6.dp
+private val HeaderActionLabelPadding = 8.dp
 private val HeaderActionVerticalPadding = 8.dp
-private const val SubmenuExpandedLabelWeight = 500f
+private const val SubmenuExpandedLabelWeight = 600f
 
 /** Data adapter for the shared popup components; it does not own another menu style. */
 data class GlasmioCascadingMenuItem(
@@ -202,8 +202,8 @@ fun GlasmioCascadingMenu(
     headerContentHeight: Dp = 0.dp,
     headerContent: (@Composable (execute: (() -> Unit) -> Unit) -> Unit)? = null,
     viewportBounds: Rect? = null,
-    itemHeight: Dp = 44.dp,
-    separatorHeight: Dp = 12.dp,
+    itemHeight: Dp = DefaultMenuItemHeight,
+    separatorHeight: Dp = MenuSeparatorHeight,
 ) {
     var open by remember { mutableStateOf(true) }
     var submenu by remember { mutableStateOf<OpenSubmenu?>(null) }
@@ -328,16 +328,19 @@ fun GlasmioCascadingMenu(
         val longestRowWidth = items.maxOfOrNull {
             textMeasurer.measure(it.title, style = IosTypography.body, maxLines = if ('\n' in it.title) 2 else 1).size.width
         } ?: 0
-        maxOf(if (headerContent != null) 250.dp else 238.dp, with(density) { longestRowWidth.toDp() } + 104.dp + extraCheckWidth)
+        maxOf(if (headerContent != null) 250.dp else PopupMenuWidth, with(density) { longestRowWidth.toDp() } + 104.dp + extraCheckWidth)
             .coerceAtMost((windowWidth - 24.dp).coerceAtLeast(1.dp))
     } else {
         val longestActionWidth = headerActions.indices.maxOf { index ->
             with(density) { headerLabelSizes[index].width.toDp() } +
                 if (headerActions[index].checked == true) MenuActionCheckWidth else 0.dp
         }
-        // Include both cells' inner padding and the shared menu's outer content padding.
-        val requiredWidth = (longestActionWidth + 32.dp) * headerActions.size + 20.dp
-        maxOf(280.dp, requiredWidth + 4.dp).coerceAtMost((windowWidth - 24.dp).coerceAtLeast(1.dp))
+        val menuContentPadding = 20.dp
+        val minimumCellWidth = (PopupMenuWidth - menuContentPadding) / 3
+        val minimumRowWidth = minimumCellWidth * headerActions.size + menuContentPadding
+        val requiredLabelWidth = (longestActionWidth + HeaderActionLabelPadding * 2) * headerActions.size + menuContentPadding
+        maxOf(PopupMenuWidth, minimumRowWidth, requiredLabelWidth + 4.dp)
+            .coerceAtMost((windowWidth - 24.dp).coerceAtLeast(1.dp))
     }
 
     LaunchedEffect(childExpanded) {
@@ -413,6 +416,7 @@ fun GlasmioCascadingMenu(
                 val popupOriginInHost = origin - hostWindowScreenOrigin
                 val p = geometry
                 val revealProgress = p.coerceIn(0f, 1f)
+                val childItemsInteractive = childExpanded && p > 0.95f
                 val selectedRowHeight = itemHeights[index]
                 val appearanceProgress = appearance.coerceIn(0f, 1f)
                 val onePixel = with(density) { 1.toDp() }
@@ -463,6 +467,8 @@ fun GlasmioCascadingMenu(
                         cornerRadius = 32.dp,
                         contentWidth = (targetWidth - 20.dp).coerceAtLeast(onePixel),
                         surfaceOutset = surfaceOutset,
+                        headingHeight = selectedRowHeight,
+                        headingOffset = headerOffset,
                     ),
                 ) {
                     GlasmioContextMenu(
@@ -477,7 +483,10 @@ fun GlasmioCascadingMenu(
                         highlightAlpha = appearanceProgress,
                         itemCount = selected.children.size + 1,
                     ) { childBackdrop ->
-                        CompositionLocalProvider(LocalMenuItemDragSelectionEnabled provides false) {
+                        CompositionLocalProvider(
+                            LocalMenuItemDragSelectionEnabled provides childItemsInteractive,
+                            LocalMenuItemAutoNavigationDelayMillis provides SubmenuNavigationDelayMillis,
+                        ) {
                             requireNotNull(submenuTriggers[index])(
                                 CascadingRow(
                                     item = selected,
@@ -504,7 +513,7 @@ fun GlasmioCascadingMenu(
                             GlasmioMenuSeparator(height = separatorHeight, horizontalInset = separatorInset)
                             CompositionLocalProvider(
                                 LocalIosPopupMenuInteractive provides (
-                                    LocalIosPopupMenuInteractive.current && childExpanded && p > 0.95f
+                                    LocalIosPopupMenuInteractive.current && childItemsInteractive
                                 ),
                             ) {
                                 selected.children.forEach { item ->
@@ -577,7 +586,7 @@ fun GlasmioCascadingMenu(
                 } else CompositionLocalProvider(
                     LocalMenuItemColumns provides columns,
                     LocalIosPopupMenuInteractive provides parentInteractive,
-                    LocalMenuItemAutoNavigationDelayMillis provides if (trigger != null) 500L else null,
+                    LocalMenuItemAutoNavigationDelayMillis provides SubmenuNavigationDelayMillis.takeIf { trigger != null },
                 ) {
                     val row = CascadingRow(
                         item = item,
@@ -605,7 +614,11 @@ fun GlasmioCascadingMenu(
 
 @Composable
 private fun CascadingMenuRow(row: CascadingRow) {
-    CompositionLocalProvider(LocalMenuItemTitleStyle provides row.titleStyle) {
+    CompositionLocalProvider(
+        LocalMenuItemTitleStyle provides row.titleStyle,
+        LocalMenuItemLongPressEnabled provides (row.disclosureDescription != null),
+        LocalSfIconVariableWeight provides row.disclosureDescription?.let { submenuWeight(row.progress) },
+    ) {
         GlasmioMenuItem(
             title = row.item.title,
             onClick = row.onClick,
@@ -623,6 +636,9 @@ private fun CascadingMenuRow(row: CascadingRow) {
         )
     }
 }
+
+private fun submenuWeight(progress: Float): Float =
+    lerp(FontWeight.Normal.weight.toFloat(), SubmenuExpandedLabelWeight, progress)
 
 @Composable
 private fun rememberMenuLabelWeight(title: String, style: TextStyle): MenuVariableWeight? {
@@ -651,7 +667,7 @@ private fun menuLabelStyle(style: TextStyle, variation: MenuVariableWeight?, pro
         MenuLabelStyle(style.copy(fontFamily = family))
     } else {
         // Keep the regular glyphs and their layout on devices with discrete font weights.
-        val weightChange = (SubmenuExpandedLabelWeight - FontWeight.Normal.weight) * progress
+        val weightChange = submenuWeight(progress) - FontWeight.Normal.weight
         MenuLabelStyle(style, strokeEm = 0.014f * (weightChange / 100f))
     }
 }
@@ -661,8 +677,7 @@ private class MenuVariableWeight(
     private val typefaceAt: (Float) -> Typeface?,
 ) {
     fun familyAt(progress: Float): FontFamily? = if (progress == 1f) expandedFamily else {
-        val weight = lerp(FontWeight.Normal.weight.toFloat(), SubmenuExpandedLabelWeight, progress)
-        typefaceAt(weight)?.let { FontFamily(it) }
+        typefaceAt(submenuWeight(progress))?.let { FontFamily(it) }
     }
 }
 
@@ -718,7 +733,7 @@ private fun Typeface.shapeMenuTitle(title: String): PositionedGlyphs {
     return TextRunShaper.shapeTextRun(title, 0, title.length, 0, title.length, 0f, 0f, false, paint)
 }
 
-internal val MenuSeparatorHeight = 12.dp
+internal val MenuSeparatorHeight = 20.dp
 
 /** Separates groups of rows within a glass menu. */
 @Composable
@@ -764,8 +779,7 @@ private fun MenuHeaderAction(
     onClick: () -> Unit,
 ) {
     val colors = LocalGlassColors.current
-    val scope = rememberCoroutineScope()
-    val highlight = remember(scope) { InteractiveHighlight(scope) }
+    val highlight = rememberMenuItemHighlight()
     val interactive = enabled && LocalIosPopupMenuInteractive.current
     val managedDrag = isMenuDragTargetManaged(interactive)
     val shape = ContinuousRoundedRectangle(34.dp - 10.dp)
@@ -777,20 +791,25 @@ private fun MenuHeaderAction(
             .then(if (enabled) Modifier.clickable(
                 interactionSource = null, indication = null, role = Role.Button, onClick = onClick,
             ).then(if (managedDrag) Modifier else highlight.gestureModifier) else Modifier)
-            .padding(horizontal = 16.dp, vertical = HeaderActionVerticalPadding),
+            .padding(vertical = HeaderActionVerticalPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
         if (action.icon != null) {
-            Box(Modifier.size(MenuItemIconSize).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(MenuItemIconSize).clearAndSetSemantics {},
+                contentAlignment = Alignment.Center,
+            ) {
                 action.icon.invoke()
             }
         } else {
             action.systemName?.let { SfIcon(it, null, size = MenuItemIconSize, tint = iconTint) }
         }
         if (action.icon != null || action.systemName != null) Spacer(Modifier.height(HeaderActionIconSpacing))
-        MenuActionLabel(action.checked) {
-            MenuLabel(action.title, style = labelStyle, color = colors.content)
+        Box(Modifier.padding(horizontal = HeaderActionLabelPadding)) {
+            MenuActionLabel(action.checked) {
+                MenuLabel(action.title, style = labelStyle, color = colors.content)
+            }
         }
     }
 }

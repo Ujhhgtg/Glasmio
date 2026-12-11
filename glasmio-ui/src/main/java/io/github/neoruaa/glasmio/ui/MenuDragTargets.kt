@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -36,6 +38,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -48,6 +51,7 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioMenuDragSelection
+import io.github.neoruaa.glasmio.glass.InteractiveHighlight
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
@@ -60,6 +64,12 @@ private val LocalMenuDragSurface = staticCompositionLocalOf<MenuDragSelectionLay
 internal val LocalMenuPanelMotion = staticCompositionLocalOf<MenuPanelMotion?> { null }
 internal val LocalMenuItemAutoNavigationDelayMillis = compositionLocalOf<Long?> { null }
 internal val LocalMenuItemDragSelectionEnabled = compositionLocalOf { true }
+
+@Composable
+internal fun rememberMenuItemHighlight(): InteractiveHighlight {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { InteractiveHighlight(scope).apply { stopPressProgressAtRest() } }
+}
 
 @Composable
 private fun menuSelectionColor(): Color =
@@ -85,22 +95,24 @@ private val SelectionFadeSpring = spring<Float>(
 )
 
 private class MenuDragTargets(
-    private val drag: GlasmioMenuDragSelection,
+    val drag: GlasmioMenuDragSelection,
     private val dwellMovementThreshold: Float,
     private val isReady: () -> Boolean,
 ) {
-    private data class Dwell(val row: MenuDragRow, val position: Offset)
-
     val rows = mutableStateListOf<MenuDragRow>()
+    val longPressRows = mutableListOf<MenuLongPressRow>()
     var layoutRevision by mutableIntStateOf(0)
         private set
+    var longPressOrigin by mutableStateOf<Offset?>(null)
     val initialPressed = derivedStateOf {
-        if (drag.isPanelOrigin) {
-            drag.origin?.let { origin ->
-                layoutRevision
-                hitTest(origin)
-            }
-        } else null
+        val origin = when {
+            drag.isPanelOrigin -> drag.origin
+            else -> longPressOrigin
+        }
+        origin?.let {
+            layoutRevision
+            hitTest(it)
+        }
     }
     val hovered = derivedStateOf {
         drag.position?.let { position ->
@@ -113,18 +125,20 @@ private class MenuDragTargets(
         if (drag.position != null) hovered.value else initialPressed.value
     }
     val highlight = MenuDragHighlight()
-    private var dwell by mutableStateOf<Dwell?>(null)
+    private var dwellPosition by mutableStateOf<Offset?>(null)
 
     fun onLayoutChanged() {
-        if (Snapshot.withoutReadObservation { drag.position != null || drag.isPanelOrigin }) layoutRevision++
+        if (Snapshot.withoutReadObservation { drag.position != null || drag.isPanelOrigin || longPressOrigin != null }) {
+            layoutRevision++
+        }
     }
 
     fun hasTargetAt(position: Offset): Boolean = hitTest(position) != null
 
+    fun hasLongPressTargetAt(position: Offset): Boolean = longPressRows.any { it.hitPosition(position) != null }
+
     fun releaseAt(position: Offset) {
-        val row = hitTest(position)
-        clearDwell()
-        row?.select?.invoke()
+        hitTest(position)?.select?.invoke()
     }
 
     fun navigate(row: MenuDragRow) {
@@ -132,20 +146,23 @@ private class MenuDragTargets(
         if (hitTest(point) !== row) return
         // The next list can appear under a stationary finger. Require fresh movement
         // before allowing its rows to replace or commit the action just opened.
-        dwell = Dwell(row, point)
+        dwellPosition = point
         row.select()
     }
 
-    fun clearDwell() {
-        dwell = null
+    fun onPositionChanged(position: Offset?) {
+        val completed = dwellPosition ?: return
+        if (position == null || (position - completed).getDistance() > dwellMovementThreshold) {
+            dwellPosition = null
+        }
     }
 
     private fun hitTest(position: Offset): MenuDragRow? {
         if (!isReady() || !position.isFinite) return null
-        val completed = dwell
-        if (completed != null && (position - completed.position).getDistance() <= dwellMovementThreshold) return null
+        val completed = dwellPosition
+        if (completed != null && (position - completed).getDistance() <= dwellMovementThreshold) return null
         // Register only enabled actions. The topmost submenu is composed above the parent.
-        return rows.asReversed().firstOrNull { it.contains(position) }?.takeUnless { it === completed?.row }
+        return rows.asReversed().firstOrNull { it.contains(position) }
     }
 }
 
@@ -210,6 +227,20 @@ private class MenuDragRow(
             )
         } else null
         return MenuDragGeometry(owner, bounds, clip, cornerRadius(bounds.size))
+    }
+}
+
+private class MenuLongPressRow(val highlight: InteractiveHighlight, val action: State<() -> Unit>) {
+    var coordinates: LayoutCoordinates? = null
+
+    fun hitPosition(point: Offset): Offset? {
+        val layout = coordinates?.takeIf { it.isAttached } ?: return null
+        val local = layout.screenToLocal(point)
+        if (!local.isFinite || local.x < 0f || local.y < 0f ||
+            local.x >= layout.size.width || local.y >= layout.size.height
+        ) return null
+        // Check the visible portion, since scrolling can keep clipped rows placed.
+        return local.takeIf { layout.boundsInWindow().contains(layout.localToWindow(it)) }
     }
 }
 
@@ -299,7 +330,6 @@ internal fun ProvideMenuDragTargets(
         snapshotFlow { Triple(drag.session, drag.position != null, targets.hovered.value) }
             .collectLatest { (session, dragging, row) ->
                 if (!dragging) {
-                    targets.clearDwell()
                     hapticFilter.reset()
                     return@collectLatest
                 }
@@ -332,9 +362,12 @@ internal fun ProvideMenuDragTargets(
     }
     DisposableEffect(drag, targets) {
         val release = targets::releaseAt
+        val positionChanged = targets::onPositionChanged
         drag.onRelease = release
+        drag.onPositionChanged = positionChanged
         onDispose {
             if (drag.onRelease === release) drag.onRelease = null
+            if (drag.onPositionChanged === positionChanged) drag.onPositionChanged = null
         }
     }
     CompositionLocalProvider(
@@ -395,11 +428,16 @@ internal fun Modifier.menuPanelDrag(motion: MenuPanelMotion, sourcePanel: Any): 
             val canDrag = down.type == PointerType.Touch || down.type == PointerType.Stylus
             val origin = coordinates.screenPosition(down.position) ?: return@awaitEachGesture
             val token = Any()
-            if (!drag.acquire(token, origin, sourcePanel = sourcePanel)) return@awaitEachGesture
+            val hasLongPressTarget = targets?.hasLongPressTargetAt(origin) == true
+            var acquired = false
+            if (!hasLongPressTarget) {
+                if (!drag.acquire(token, origin, sourcePanel = sourcePanel)) return@awaitEachGesture
+                acquired = true
+            }
             var tracking = false
             var lastPoint = origin
             try {
-                if (canDrag && targets?.hasTargetAt(origin) == true) {
+                if (!hasLongPressTarget && canDrag && targets?.hasTargetAt(origin) == true) {
                     val outcome = withTimeoutOrNull<Boolean>(viewConfiguration.longPressTimeoutMillis) {
                         while (true) {
                             // Let an overflowing list win before starting action scrubbing.
@@ -444,6 +482,11 @@ internal fun Modifier.menuPanelDrag(motion: MenuPanelMotion, sourcePanel: Any): 
                     }
                     if (pointer.previousPressed && pointer.isConsumed) break
                     if (canDrag && (tracking || (point - origin).getDistance() > hysteresis)) {
+                        // A stationary hold can claim the pointer at the popup root.
+                        if (!acquired) {
+                            if (!drag.acquire(token, origin, sourcePanel = sourcePanel)) break
+                            acquired = true
+                        }
                         pointer.consume()
                         tracking = true
                         drag.move(token, point)
@@ -469,6 +512,81 @@ internal fun isMenuDragTargetManaged(enabled: Boolean): Boolean =
         LocalMenuDragSurface.current != null &&
         enabled &&
         LocalMenuItemDragSelectionEnabled.current
+
+@Composable
+internal fun Modifier.menuLongPressGestures(): Modifier {
+    val targets = LocalMenuDragTargets.current ?: return this
+    val drag = targets.drag
+    val coordinates = remember { MenuPanelDragCoordinates() }
+    val haptics by rememberUpdatedState(LocalHapticFeedback.current)
+    // Keep the pointer on the popup root while the pressed title moves between panels.
+    return onGloballyPositioned { coordinates.layout = it }.pointerInput(targets) {
+        val dragThreshold = 4.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+            val origin = coordinates.screenPosition(down.position) ?: return@awaitEachGesture
+            val (row, local) = targets.longPressRows.asReversed().firstNotNullOfOrNull { row ->
+                row.hitPosition(origin)?.let { row to it }
+            } ?: return@awaitEachGesture
+            targets.longPressOrigin = origin
+            row.highlight.startPress(local)
+            var holdPoint = origin
+            val token = Any()
+            try {
+                val cancelled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    while (true) {
+                        val changes = awaitPointerEvent(PointerEventPass.Final).changes
+                        val pointer = changes.firstOrNull { it.id == down.id } ?: break
+                        if (!pointer.pressed || changes.any { it.id != down.id && it.pressed }) break
+                        // The row's clickable consumes DOWN. Subsequent moves belong to
+                        // scrolling or menu scrubbing once those gestures consume them.
+                        if (pointer.previousPressed && pointer.isConsumed) break
+                        holdPoint = coordinates.screenPosition(pointer.position) ?: break
+                        if ((holdPoint - origin).getDistance() > viewConfiguration.touchSlop) break
+                    }
+                    true
+                } ?: false
+                if (cancelled || row !in targets.longPressRows || !drag.acquire(token, holdPoint)) return@awaitEachGesture
+                targets.longPressOrigin = null
+                row.action.value()
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                while (true) {
+                    val changes = awaitPointerEvent(PointerEventPass.Initial).changes
+                    val pointer = changes.firstOrNull { it.id == down.id } ?: break
+                    if (pointer.isConsumed || changes.any { it.id != down.id && it.pressed }) break
+                    val point = coordinates.screenPosition(pointer.position) ?: break
+                    pointer.consume()
+                    if (!pointer.pressed) {
+                        drag.finish(token, point)
+                        break
+                    }
+                    // A row can move under the held finger during disclosure. Wait
+                    // for real motion before starting selection or the dwell timer.
+                    if (drag.position != null || (point - holdPoint).getDistance() > dragThreshold) {
+                        drag.move(token, point)
+                    }
+                }
+            } finally {
+                if (targets.longPressOrigin == origin) targets.longPressOrigin = null
+                drag.finish(token)
+                row.highlight.endPress()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Modifier.menuLongPressTarget(highlight: InteractiveHighlight, onLongClick: () -> Unit): Modifier {
+    val targets = LocalMenuDragTargets.current ?: return this
+    val action = rememberUpdatedState(onLongClick)
+    val row = remember(highlight) { MenuLongPressRow(highlight, action) }
+    DisposableEffect(targets, row) {
+        targets.longPressRows.add(row)
+        onDispose { targets.longPressRows.remove(row) }
+    }
+    return onGloballyPositioned { row.coordinates = it }
+}
 
 @Composable
 internal fun Modifier.menuDragTarget(

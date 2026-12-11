@@ -12,6 +12,7 @@ internal data class DemoPreferences(
     val fpsCounter: Boolean = false,
     val rtl: Boolean = false,
     val separateNavigationItem: Boolean = true,
+    val alwaysExpandNavigationBar: Boolean = false,
 ) {
     fun save(context: Context, synchronous: Boolean = true) {
         // Complete the small settings write synchronously before a new Activity/process reads its output mode.
@@ -23,6 +24,7 @@ internal data class DemoPreferences(
             .putBoolean("fpsCounter", fpsCounter)
             .putBoolean("rtl", rtl)
             .putBoolean("separateNavigationItem", separateNavigationItem)
+            .putBoolean("alwaysExpandNavigationBar", alwaysExpandNavigationBar)
         if (synchronous) editor.commit() else editor.apply()
     }
 
@@ -38,6 +40,7 @@ internal data class DemoPreferences(
                 fpsCounter = values.getBoolean("fpsCounter", false),
                 rtl = values.getBoolean("rtl", false),
                 separateNavigationItem = values.getBoolean("separateNavigationItem", true),
+                alwaysExpandNavigationBar = values.getBoolean("alwaysExpandNavigationBar", false),
             )
         }
     }

@@ -3,8 +3,32 @@
 `GlasmioTabBar` shares MeiloX's content-sized top tabs, draggable liquid indicator,
 label portal, press highlight and navigation glass. `GlasmioAdaptiveNavigationScaffold`
 adds a primary sidebar without replacing navigation entries or their scroll state.
-The default policy keeps the bottom bar in portrait and uses top tabs in landscape.
+The default policy uses `BottomBar` in portrait and in landscape windows shorter
+than 600 dp. Larger landscape windows use `TopTabs` with the primary sidebar.
 Applications can supply an explicit `GlasmioNavigationLayout` for other window policies.
+
+Place `GlasmioNavigationBarWithTrailingItem` at the bottom and pass the result of
+`glasmioNavigationBarStyle()` as its style. For landscape windows shorter than
+600 dp, the resolver selects `GlasmioNavigationBarStyle.Horizontal`. Its 44 dp
+capsule centers when joined. A separated auxiliary control sits at the trailing
+edge and the main capsule at the leading edge. Use
+`GlasmioAdaptiveNavigationDefaults.HorizontalLayoutSideMargin` (36 dp) to
+align the two capsules with the header actions. The sample applies hardware
+insets only to the bottom edge of the horizontal bottom bar.
+
+The scaffold hides the status bar by default while using the horizontal bottom
+bar. Swiping down from the top temporarily reveals it, and leaving the layout
+restores its prior visibility. Pass `hideStatusBarInHorizontalLayout = false`
+on the scaffold to opt out. With the status bar hidden, the toolbar starts at
+least 12 dp below the window's top edge, with larger hardware and caption
+insets taking precedence. The scaffold reserves this minimum as soon as it
+selects the horizontal layout and requests that the status bar hide.
+
+Use `glasmioNavigationBarBottomMargin(insets)` in the bottom bar placement and
+page content reservation. The total clearance is the greater of the portrait
+side margin (20 dp) and the bottom system inset. The horizontal bottom bar and
+bottom search use that same portrait baseline. Search still clears the IME
+when it is open.
 
 Place the existing navigation scaffold, floating search and application overlays in
 the adaptive scaffold's content. Share one `contentBackdrop` between the adaptive

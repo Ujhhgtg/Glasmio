@@ -3,6 +3,7 @@ package io.github.neoruaa.glasmio.glass
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.icons.*
 
+import androidx.annotation.RestrictTo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -78,11 +79,23 @@ fun GlasmioToolbarContactRow(
     backdrop: Backdrop = LocalGlassBackdrop.current,
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
+) = GlasmioToolbarContactRow(modifier, backdrop, enabled, Arrangement.spacedBy(8.dp), content)
+
+/** Shares the toolbar contact material while preserving the caller's arrangement. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+@Composable
+fun GlasmioToolbarContactRow(
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop = LocalGlassBackdrop.current,
+    enabled: Boolean = true,
+    horizontalArrangement: Arrangement.Horizontal,
+    content: @Composable RowScope.() -> Unit,
 ) {
     val currentContent by rememberUpdatedState(content)
+    val currentArrangement by rememberUpdatedState(horizontalArrangement)
     val row = remember {
         movableContentOf<Modifier> { rowModifier ->
-            Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Row(rowModifier, horizontalArrangement = currentArrangement,
                 verticalAlignment = Alignment.CenterVertically, content = currentContent)
         }
     }
@@ -350,6 +363,14 @@ class BottomControlContactMember(
     val sharesSurface: Boolean get() = contact.hasSurface.value
 
     internal var groupCapsules: (() -> List<LiquidContactCapsule>)? = null
+    internal var groupPressWashCapsule: (() -> LiquidContactCapsule?)? = null
+
+    internal fun pressWashCapsule(origin: Offset, transform: BottomContactLensTransform?): LiquidContactCapsule? {
+        val capsule = groupPressWashCapsule?.invoke() ?: return null
+        val groupOrigin = bounds?.topLeft ?: return null
+        val bounds = capsule.bounds.translate(groupOrigin)
+        return capsule.copy(bounds = (transform?.bounds(bounds) ?: bounds).translate(-origin))
+    }
 
     internal fun surfaceCapsules(): List<LiquidContactCapsule> {
         val origin = bounds?.topLeft ?: return emptyList()
@@ -565,7 +586,8 @@ class BottomControlContact(
         val local = projectedPoint - projectedBounds.topLeft
         return SampledPressHighlight(press.copy(position = Offset(
             local.x / projectedBounds.width.coerceAtLeast(1f), local.y / projectedBounds.height.coerceAtLeast(1f))),
-            projectedBounds.translate(-origin), roundBounds = capsule.size.width == capsule.size.height)
+            projectedBounds.translate(-origin), roundBounds = capsule.size.width == capsule.size.height,
+            washCapsule = active.pressWashCapsule(origin, transform))
     }
 
     fun drawPressHighlight(
@@ -584,11 +606,11 @@ class BottomControlContact(
         val position = (transform?.point(sourcePosition) ?: sourcePosition) - origin
         val localBounds = (transform?.bounds(bounds) ?: bounds).translate(-origin)
         val horizontalRadius = transform?.let { bounds.size.minDimension * .75f * it.scale.x }
-        // Keep the press wash and radial light on the full sampled outline. Its vertical
-        // radius follows the transformed source bounds; the horizontal radius follows scaleX.
+        // The wash can span the merged group while the radial light follows the pressed control.
         val renderer = if (transform == null) pressRenderer else lensPressRenderer
         renderer.draw(scope, press.glowProgress, position, sourceBounds = localBounds,
             horizontalRadius = horizontalRadius, isDark = isDark, dissipationProgress = press.dissipationProgress,
-            roundBounds = capsule.size.width == capsule.size.height)
+            roundBounds = capsule.size.width == capsule.size.height,
+            washCapsule = active.pressWashCapsule(origin, transform))
     }
 }

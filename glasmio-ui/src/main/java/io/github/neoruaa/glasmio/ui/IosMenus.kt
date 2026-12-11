@@ -13,6 +13,7 @@ import android.view.SurfaceControl
 import android.view.View
 import android.window.SurfaceSyncGroup
 import androidx.annotation.RequiresApi
+import androidx.annotation.RestrictTo
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
@@ -72,9 +74,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.LayerOutsets
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -88,7 +95,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
@@ -128,13 +137,20 @@ import kotlin.coroutines.resume
 
 internal val LocalMenuItemColumns = staticCompositionLocalOf<MenuItemColumns?> { null }
 
+/** Aligns toolbar menus to the outside edge of the trigger on either side. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+val LocalGlasmioAlignMenusToToolbarEdge = staticCompositionLocalOf { false }
+
 internal val MenuItemHorizontalInset = 16.dp
 internal val MenuItemIconSize = 20.dp
+internal val DefaultMenuItemHeight = 44.dp
 internal val MenuItemCheckWidth = 20.dp
 internal val MenuItemCheckSpacing = 2.dp
 internal data class MenuLabelStyle(val textStyle: TextStyle, val strokeEm: Float = 0f)
 
 internal val LocalMenuItemTitleStyle = compositionLocalOf<MenuLabelStyle?> { null }
+
+internal val LocalMenuItemLongPressEnabled = compositionLocalOf { false }
 
 @Composable
 internal fun MenuLabel(text: String, style: MenuLabelStyle, color: Color, maxLines: Int = 1) {
@@ -194,8 +210,29 @@ internal data class MenuSurfaceReveal(
     val cornerRadius: Dp,
     val contentWidth: Dp,
     val surfaceOutset: Dp,
+    val headingHeight: Dp,
+    val headingOffset: Dp,
 ) {
     val contentInset: Dp get() = 10.dp * progress
+
+    fun contentClip(menuShape: Shape): Shape = object : Shape {
+        override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
+            val menu = menuShape.createOutline(size, layoutDirection, density)
+            val inset = contentInset.roundToPx().toFloat()
+            val heading = Rect(
+                Offset(inset, inset + headingOffset.roundToPx()),
+                Size(contentWidth.roundToPx().toFloat(), headingHeight.roundToPx().toFloat()),
+            )
+            val visibleHeading = heading.intersect(Rect(Offset.Zero, size))
+            if (visibleHeading.isEmpty) return@with menu
+
+            // The heading already draws its own press shape. Keep the popup corners
+            // from masking it while still clipping the reveal to its measured viewport.
+            val headingPath = Path().apply { addRect(visibleHeading) }
+            val menuPath = Path().apply { addOutline(menu) }
+            Outline.Generic(Path.combine(PathOperation.Union, menuPath, headingPath))
+        }
+    }
 }
 
 internal val LocalMenuSurfaceReveal = compositionLocalOf<MenuSurfaceReveal?> { null }
@@ -284,6 +321,7 @@ internal class IosPopupPositionProvider(
     initialOpensAbove: Boolean? = null,
     private val topBarSide: Alignment.Horizontal? = null,
     private val topBarExtraInsetPx: Int = 0,
+    private val alignToToolbarEdge: Boolean = false,
     private val onAnchorOriginResolved: (Float) -> Unit,
     private val onDirectionResolved: (opensAbove: Boolean) -> Unit,
 ) : PopupPositionProvider {
@@ -311,8 +349,11 @@ internal class IosPopupPositionProvider(
         val inset = horizontalInsetPx.coerceAtMost(
             ((viewport.width - targetMenuWidthPx) / 2).coerceAtLeast(0),
         )
+        val toolbarOnLeft = topBarSide?.let { it.align(0, viewport.width, layoutDirection) == 0 }
         val requestedLeft = if (centerHorizontally) {
             (viewportCenterXPx ?: windowSize.width / 2) - targetMenuWidthPx / 2
+        } else if (alignToToolbarEdge && toolbarOnLeft != null) {
+            if (toolbarOnLeft) anchorBounds.left else anchorBounds.right - targetMenuWidthPx
         } else if (alignToAnchorStart) {
             if (layoutDirection == LayoutDirection.Rtl) anchorBounds.right - targetMenuWidthPx else anchorBounds.left
         } else {
@@ -321,9 +362,8 @@ internal class IosPopupPositionProvider(
         val minLeft = viewport.left + inset
         val maxLeft = (viewport.right - targetMenuWidthPx - inset).coerceAtLeast(minLeft)
         val anchoredLeft = requestedLeft.coerceIn(minLeft, maxLeft)
-        val menuLeft = if (topBarSide != null && !centerHorizontally) {
-            val fromLeft = topBarSide.align(0, viewport.width, layoutDirection) == 0
-            val inwardOffset = if (fromLeft) topBarExtraInsetPx else -topBarExtraInsetPx
+        val menuLeft = if (toolbarOnLeft != null && !centerHorizontally) {
+            val inwardOffset = if (toolbarOnLeft) topBarExtraInsetPx else -topBarExtraInsetPx
             (anchoredLeft + inwardOffset).coerceIn(minLeft, maxLeft)
         } else anchoredLeft
         val anchorX = anchorBounds.left + anchorAlignment.align(0, anchorBounds.width, layoutDirection)
@@ -431,7 +471,7 @@ fun GlasmioContextMenu(
         Modifier.menuPanelDrag(panelMotion, panel ?: selection ?: Unit)
     } else Modifier
     val progress = animationProgress.coerceIn(0f, 1f)
-    val menuHeight = heightOverride ?: with(LocalDensity.current) { paddedMenuHeight(44.dp.roundToPx() * itemCount) }
+    val menuHeight = heightOverride ?: with(LocalDensity.current) { paddedMenuHeight(DefaultMenuItemHeight.roundToPx() * itemCount) }
     val radius = reveal?.cornerRadius ?: 34.dp
     var menuScreenOrigin by remember { mutableStateOf<Offset?>(null) }
     val menuShape = remember(radius) { ContinuousRoundedRectangle(radius) }
@@ -608,7 +648,8 @@ fun GlasmioContextMenu(
                         shadowAlpha = shadowAlpha,
                         layerBlock = menuLayerBlock,
                     )
-                    val contents = Modifier.clip(menuShape).padding(contentInset)
+                    val contentClip = remember(menuShape, reveal) { reveal?.contentClip(menuShape) ?: menuShape }
+                    val contents = Modifier.clip(contentClip).padding(contentInset)
                         .then(
                             if (reveal != null) Modifier.wrapContentWidth(androidx.compose.ui.AbsoluteAlignment.Left, unbounded = true)
                                 .width(reveal.contentWidth)
@@ -717,6 +758,7 @@ fun GlasmioMenu(
     val localMenuAnchor = rememberGlasmioMenuAnchorState()
     val sourceAnchor = menuAnchorState ?: localMenuAnchor
     val localTopBarSide = LocalGlasmioTopBarAnchorSide.current
+    val alignToToolbarEdge = LocalGlasmioAlignMenusToToolbarEdge.current
     val ownsLocalAnchor = menuAnchorState == null && externalAnchorBounds == null
     val usesLayoutAnchor = menuAnchorState != null && externalAnchorBounds == null
     val toolbarGroup = LocalIosToolbarActionGroup.current
@@ -952,7 +994,7 @@ fun GlasmioMenu(
         }
         if (viewport != null && (anchorSize != IntSize.Zero || positionAnchorBounds != null)) {
             val requestedHeight = heightOverride ?: with(density) {
-                paddedMenuHeight(44.dp.roundToPx() * itemCount + MenuSeparatorHeight.roundToPx() * separatorCount)
+                paddedMenuHeight(DefaultMenuItemHeight.roundToPx() * itemCount + MenuSeparatorHeight.roundToPx() * separatorCount)
             }
             val menuHeight = minOf(requestedHeight, with(density) { viewport.height.toDp() })
             val resolvedMenuWidth = minOf(menuWidth, with(density) { viewport.width.toDp() })
@@ -977,6 +1019,7 @@ fun GlasmioMenu(
                 targetMenuWidthPx,
                 horizontalInsetPx,
                 positionTopBarSide,
+                alignToToolbarEdge,
                 topBarExtraInsetPx,
                 viewport,
                 forceBelowAnchor,
@@ -1007,6 +1050,7 @@ fun GlasmioMenu(
                     initialOpensAbove = opensAbove.takeIf { surfaceReady },
                     topBarSide = positionTopBarSide,
                     topBarExtraInsetPx = topBarExtraInsetPx,
+                    alignToToolbarEdge = alignToToolbarEdge,
                     onAnchorOriginResolved = { anchorFractionX = it },
                 ) { resolved ->
                     opensAbove = resolved
@@ -1071,30 +1115,29 @@ fun GlasmioMenu(
                 }
                 // The overshoot margin is invisible window area; treat taps there like
                 // outside taps (dismiss) instead of letting them vanish into the window.
-                Box(
-                    Modifier
-                        .then(if (resolvedFullScreen) Modifier.fillMaxSize() else Modifier),
-                    contentAlignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
-                ) {
-                    // The dismiss target is a sibling so it never merges submenu pane semantics.
-                    Box(
-                        Modifier.matchParentSize().clickable(
-                            interactionSource = null,
-                            indication = null,
-                        ) { dismissPopup() },
-                    )
-                    CompositionLocalProvider(LocalHapticFeedback provides hostHaptics) {
-                        ProvideMenuDragTargets(
-                            drag = sourceAnchor.dragSelection,
-                            isReady = {
-                                expanded && if (usesMorph) {
-                                    sourceAnchor.isAcquired && liquidMotion.initialized &&
-                                        liquidMotion.frame.contentProgress >= MenuDragReadyProgress
-                                } else {
-                                    menuAlpha.value >= MenuDragReadyProgress
-                                }
-                            },
+                CompositionLocalProvider(LocalHapticFeedback provides hostHaptics) {
+                    ProvideMenuDragTargets(
+                        drag = sourceAnchor.dragSelection,
+                        isReady = {
+                            expanded && if (usesMorph) {
+                                sourceAnchor.isAcquired && liquidMotion.initialized &&
+                                    liquidMotion.frame.contentProgress >= MenuDragReadyProgress
+                            } else {
+                                menuAlpha.value >= MenuDragReadyProgress
+                            }
+                        },
+                    ) {
+                        Box(
+                            if (resolvedFullScreen) Modifier.fillMaxSize().menuLongPressGestures() else Modifier,
+                            contentAlignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
                         ) {
+                            // The dismiss target is a sibling so it never merges submenu pane semantics.
+                            Box(
+                                Modifier.matchParentSize().clickable(
+                                    interactionSource = null,
+                                    indication = null,
+                                ) { dismissPopup() },
+                            )
                         val columns = LocalMenuItemColumns.current
                         CompositionLocalProvider(
                             LocalIosPopupMenuInteractive provides expanded,
@@ -1412,31 +1455,33 @@ fun GlasmioMenuItem(
     reserveIconSpace: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val scope = rememberCoroutineScope()
     val interactive = LocalIosPopupMenuInteractive.current
-    val highlight = remember(scope) { InteractiveHighlight(scope) }
+    val longPressEnabled = LocalMenuItemLongPressEnabled.current
+    val highlight = rememberMenuItemHighlight()
     val managedDrag = isMenuDragTargetManaged(interactive && enabled)
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(rowHeight ?: menuItemHeight(44.dp, title, subtitle))
+    val clickModifier = if (interactive && enabled) {
+        val click = Modifier.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+        if (!longPressEnabled) {
+            if (managedDrag) click else click.then(highlight.gestureModifier)
+        } else {
+            val longClick = {
+                highlight.endPress()
+                onClick()
+            }
+            click.semantics { onLongClick { longClick(); true } }.menuLongPressTarget(highlight, longClick)
+        }
+    } else Modifier
+    MenuItemRow(
+        modifier = modifier,
+        height = rowHeight ?: menuItemHeight(DefaultMenuItemHeight, title, subtitle),
+        behavior = Modifier
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .semantics(mergeDescendants = true) {
                 if (!enabled) disabled()
                 if (checked != null) selected = checked
             }
             .menuDragTarget(interactive && enabled, onClick, Capsule()) { highlight.pressProgress }
-            .then(
-                if (interactive && enabled) {
-                    Modifier
-                        .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
-                        .then(if (managedDrag) Modifier else highlight.gestureModifier)
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = MenuItemHorizontalInset),
-        verticalAlignment = Alignment.CenterVertically,
+            .then(clickModifier),
     ) {
         val columns = LocalMenuItemColumns.current
         if (checked != null || columns?.checks == true) {
@@ -1458,28 +1503,78 @@ fun GlasmioMenuItem(
             }
             Spacer(Modifier.width(12.dp))
         }
-        Column(Modifier.weight(1f)) {
-            val titleStyle = LocalMenuItemTitleStyle.current
-            val titleColor = if (destructive) LocalGlassColors.current.destructive else LocalGlassColors.current.content
-            val maxLines = if ('\n' in title) 2 else 1
-            if (titleStyle == null) {
-                Text(title, style = IosTypography.body, fontWeight = fontWeight, maxLines = maxLines,
-                    overflow = TextOverflow.Ellipsis, color = titleColor)
-            } else {
-                val labelStyle = if (fontWeight == null) titleStyle else {
-                    titleStyle.copy(textStyle = titleStyle.textStyle.copy(fontWeight = fontWeight))
-                }
-                MenuLabel(title, labelStyle, titleColor, maxLines)
-            }
-            subtitle?.let {
-                Text(
-                    it, style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = LocalGlassColors.current.secondaryContent,
-                )
-            }
-        }
+        MenuItemLabels(title, Modifier.weight(1f), subtitle, fontWeight, destructive)
         trailing?.invoke()
+    }
+}
+
+/** A menu row with a trailing switch. The switch owns input and keeps the menu open. */
+@Composable
+fun GlasmioMenuSwitchItem(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    MenuItemRow(
+        modifier = modifier,
+        height = menuItemHeight(DefaultMenuItemHeight, title, subtitle = null),
+        behavior = Modifier.graphicsLayer { alpha = if (enabled) 1f else 0.45f },
+    ) {
+        MenuItemLabels(title, Modifier.weight(1f))
+        GlasmioSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.semantics { contentDescription = title },
+            enabled = enabled && LocalIosPopupMenuInteractive.current,
+        )
+    }
+}
+
+@Composable
+private fun MenuItemRow(
+    modifier: Modifier,
+    height: Dp,
+    behavior: Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().height(height).then(behavior).padding(horizontal = MenuItemHorizontalInset),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+@Composable
+private fun MenuItemLabels(
+    title: String,
+    modifier: Modifier,
+    subtitle: String? = null,
+    fontWeight: FontWeight? = null,
+    destructive: Boolean = false,
+) {
+    val colors = LocalGlassColors.current
+    Column(modifier) {
+        val titleStyle = LocalMenuItemTitleStyle.current
+        val titleColor = if (destructive) colors.destructive else colors.content
+        val maxLines = if ('\n' in title) 2 else 1
+        if (titleStyle == null) {
+            Text(title, style = IosTypography.body, fontWeight = fontWeight, maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis, color = titleColor)
+        } else {
+            val labelStyle = if (fontWeight == null) titleStyle else {
+                titleStyle.copy(textStyle = titleStyle.textStyle.copy(fontWeight = fontWeight))
+            }
+            MenuLabel(title, labelStyle, titleColor, maxLines)
+        }
+        subtitle?.let {
+            Text(
+                it, style = MaterialTheme.typography.bodySmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = colors.secondaryContent,
+            )
+        }
     }
 }
 
@@ -1494,7 +1589,7 @@ internal fun Density.paddedMenuHeight(contentHeightPx: Int): Dp =
 internal fun menuContentHeight(
     rowHeights: List<androidx.compose.ui.unit.Dp>,
     separatorCount: Int,
-    separatorHeight: androidx.compose.ui.unit.Dp = 12.dp,
+    separatorHeight: androidx.compose.ui.unit.Dp = MenuSeparatorHeight,
 ): androidx.compose.ui.unit.Dp =
     20.dp + rowHeights.fold(0.dp) { total, height -> total + height } + separatorHeight * separatorCount
 

@@ -17,8 +17,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -58,7 +57,7 @@ class HdrStatusBarPolicyTest {
             rule.onNode(tab and hasContentDescription("Settings")).performTouchInput { click() }
             awaitSettings()
             val beforeHdr = rule.activity
-            rule.onNodeWithTag("settings-hdr-effects").performScrollTo().performTouchInput { click() }
+            rule.onNodeWithContentDescription("HDR Effects").performScrollTo().performTouchInput { click() }
             awaitSettings(beforeHdr)
             rule.activityRule.scenario.onActivity {
                 val dynamicRange = readGlassDynamicRange(it.window)
@@ -66,12 +65,12 @@ class HdrStatusBarPolicyTest {
                     dynamicRange.hdrRequested)
             }
             verifySystemBar("light-hdr-setting", dark = false)
-            rule.onNodeWithText("Dark Appearance").performScrollTo().performTouchInput { click() }
+            rule.onNodeWithContentDescription("Dark Appearance").performScrollTo().performTouchInput { click() }
             verifySystemBar("dark-hdr-setting", dark = true)
-            rule.onNodeWithText("Dark Appearance").performScrollTo().performTouchInput { click() }
+            rule.onNodeWithContentDescription("Dark Appearance").performScrollTo().performTouchInput { click() }
             verifySystemBar("light-hdr-restored", dark = false)
             val beforeSdr = rule.activity
-            rule.onNodeWithTag("settings-hdr-effects").performScrollTo().performTouchInput { click() }
+            rule.onNodeWithContentDescription("HDR Effects").performScrollTo().performTouchInput { click() }
             awaitSettings(beforeSdr)
             rule.activityRule.scenario.onActivity { assertEquals(ActivityInfo.COLOR_MODE_DEFAULT, it.window.colorMode) }
             verifySystemBar("light-sdr-restored", dark = false)

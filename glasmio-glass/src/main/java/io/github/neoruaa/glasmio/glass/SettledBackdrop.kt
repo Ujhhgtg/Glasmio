@@ -71,6 +71,7 @@ class SettledBackdrop internal constructor(
         val refreshNextFrame = Runnable {
             pending = false
             refresh()
+            consumerView.invalidate()
         }
         fun requestRefresh() {
             // Source draw observers must not subscribe to the consumer's animation state.
@@ -96,9 +97,13 @@ class SettledBackdrop internal constructor(
         density: Density,
         coordinates: LayoutCoordinates?,
         layerBlock: (GraphicsLayerScope.() -> Unit)?,
-    ) = with(source) { drawBackdrop(density, coordinates, layerBlock) }
+    ) {
+        revision
+        with(source) { drawBackdrop(density, coordinates, layerBlock) }
+    }
 
     override fun DrawScope.drawViewport(density: Density, coordinates: LayoutCoordinates, viewport: Rect) {
+        revision
         val backdrop = source
         if (backdrop is ViewportBackdrop) with(backdrop) { drawViewport(density, coordinates, viewport) }
         else with(backdrop) { drawBackdrop(density, coordinates) }
