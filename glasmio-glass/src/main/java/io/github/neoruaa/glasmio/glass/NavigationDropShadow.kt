@@ -2,7 +2,6 @@ package io.github.neoruaa.glasmio.glass
 
 import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import io.github.neoruaa.glasmio.core.*
-import io.github.neoruaa.glasmio.icons.*
 
 import android.graphics.Canvas
 import android.graphics.Paint

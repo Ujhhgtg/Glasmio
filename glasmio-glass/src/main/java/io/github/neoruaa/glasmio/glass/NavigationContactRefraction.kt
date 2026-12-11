@@ -9,7 +9,6 @@ import android.graphics.BitmapShader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import io.github.neoruaa.glasmio.core.*
-import io.github.neoruaa.glasmio.icons.*
 
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
 import io.github.neoruaa.glasmio.glass.render.asAndroidRuntimeShader

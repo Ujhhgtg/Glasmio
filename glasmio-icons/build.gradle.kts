@@ -63,23 +63,25 @@ val hostSources = hostBuild.providers.gradleProperty("glasmio.sfcompose.sourceRo
     ?.split(File.pathSeparator)?.filter(String::isNotBlank).orEmpty().map(hostBuild::file)
 val retainedSymbols = hostBuild.providers.gradleProperty("glasmio.sfcompose.keep").orNull
     ?.split(',')?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
+val includeFullCatalog = hostBuild.providers.gradleProperty("glasmio.sfcompose.fullCatalog").orNull
+    ?.toBooleanStrictOrNull() == true
 val componentSources = rootProject.subprojects.filter { it.name.startsWith("glasmio-") }
     .map { it.file("src/main") }
 
-fun registerSymbolAssets(name: String, selectedRoots: List<File>) =
+fun registerSymbolAssets(name: String, selectedRoots: List<File>, fullCatalog: Boolean = false) =
     tasks.register<PackageSfComposeAssets>("package${name}SfComposeAssets") {
         packager.set(rootProject.layout.projectDirectory.file("scripts/package_sfcompose.py"))
         fontCatalog.set(layout.projectDirectory.file("src/main/java/io/github/neoruaa/glasmio/icons/SfSymbolCatalog.kt"))
         inputs.file(rootProject.file("scripts/generate_sf_symbol_catalog.py")).withPathSensitivity(PathSensitivity.NONE)
         catalog.from(symbolData)
-        if (selectedRoots.isNotEmpty()) {
+        if (!fullCatalog) {
             sourceRoots.from(componentSources, selectedRoots)
         }
         keep.set(retainedSymbols)
         outputDirectory.set(layout.buildDirectory.dir("generated/sfcompose/$name/assets"))
     }
 
-val librarySymbols = registerSymbolAssets("Library", hostSources)
+val librarySymbols = registerSymbolAssets("Library", hostSources, fullCatalog = includeFullCatalog)
 val demoSymbols = registerSymbolAssets("Demo", listOf(rootProject.file("sample/src/main")))
 androidComponents.onVariants { variant ->
     val symbols = if (variant.buildType == "demo") demoSymbols else librarySymbols

@@ -9,7 +9,6 @@ import androidx.annotation.RequiresApi
 import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import io.github.neoruaa.glasmio.glass.render.internal.withFullHardwareBacking
 import io.github.neoruaa.glasmio.core.*
-import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.glass.render.optics.NativeGlassSdfFunctions
 import io.github.neoruaa.glasmio.glass.render.optics.NativeGlassRefractionFunctions
 import io.github.neoruaa.glasmio.glass.render.optics.NativeGlassSpectralFunctions

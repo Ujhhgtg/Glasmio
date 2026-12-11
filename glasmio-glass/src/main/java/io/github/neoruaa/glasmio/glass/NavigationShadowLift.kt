@@ -1,7 +1,6 @@
 package io.github.neoruaa.glasmio.glass
 
 import io.github.neoruaa.glasmio.core.*
-import io.github.neoruaa.glasmio.icons.*
 
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader

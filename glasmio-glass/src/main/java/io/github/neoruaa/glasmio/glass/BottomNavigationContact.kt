@@ -1,7 +1,6 @@
 package io.github.neoruaa.glasmio.glass
 
 import io.github.neoruaa.glasmio.core.*
-import io.github.neoruaa.glasmio.icons.*
 
 import androidx.annotation.RestrictTo
 import androidx.compose.foundation.layout.Arrangement

@@ -10,6 +10,7 @@ dependencies {
     api("androidx.compose.material3:material3:1.4.0")
     testImplementation("junit:junit:4.13.2")
     api(project(":glasmio-glass"))
+    api(project(":glasmio-icons"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
     androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
