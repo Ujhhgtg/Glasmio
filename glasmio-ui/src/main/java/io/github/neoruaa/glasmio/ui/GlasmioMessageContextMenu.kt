@@ -244,11 +244,15 @@ fun GlasmioMessageContextMenu(
                                     visible = true,
                                     modifier = Modifier.offset(margin, margin),
                                     backdrop = materialBackdrop,
+                                    opensAbove = placement.opensAbove,
                                     compact = true,
                                     menuWidth = with(density) { menu.width.toDp() },
                                     heightOverride = with(density) { menu.height.toDp() },
                                     menuScale = { 0.2f + 0.8f * progress.value },
-                                    initialTransformOrigin = TransformOrigin(if (tailOnRight) 1f else 0f, 0f),
+                                    initialTransformOrigin = TransformOrigin(
+                                        if (tailOnRight) 1f else 0f,
+                                        if (placement.opensAbove) 1f else 0f,
+                                    ),
                                     exportChildBackdrop = false,
                                 ) { childBackdrop ->
                                     val scroll = rememberScrollState()
@@ -290,7 +294,13 @@ fun GlasmioMessageContextMenu(
 }
 
 private data class MessageSource(val bounds: Rect, val viewport: Rect)
-internal data class MessageContextPlacement(val preview: Rect, val menu: Rect, val reactions: Rect?, val previewScale: Float)
+internal data class MessageContextPlacement(
+    val preview: Rect,
+    val menu: Rect,
+    val reactions: Rect?,
+    val previewScale: Float,
+    val opensAbove: Boolean = false,
+)
 
 /** All inputs and results use the same screen coordinate space. */
 internal fun placeMessageContext(source: Rect, viewport: Rect, actions: List<GlasmioCascadingMenuItem>, reactions: Boolean, tailOnRight: Boolean, density: Float, pickerScale: Float = 1f): MessageContextPlacement {
@@ -320,10 +330,31 @@ internal fun placeMessageContext(source: Rect, viewport: Rect, actions: List<Gla
     val previewHeight = source.height * previewScale
     val stackHeight = max(previewHeight, tailFloor)
     val left = (if (tailOnRight) source.right - previewWidth else source.left).coerceIn(area.left, (area.right - previewWidth).coerceAtLeast(area.left))
-    val top = source.top.coerceIn(area.top + pickerReserve, (area.bottom - menuHeight - menuGap - stackHeight).coerceAtLeast(area.top + pickerReserve))
+
+    val needed = menuHeight + menuGap
+    val spaceBelow = area.bottom - (source.top + stackHeight)
+    val spaceAbove = (source.top - pickerReserve) - area.top
+    val opensAbove = when {
+        spaceAbove >= needed && spaceBelow >= needed -> source.center.y > area.center.y
+        spaceAbove >= needed -> true
+        spaceBelow >= needed -> false
+        else -> spaceAbove > spaceBelow
+    }
+
+    val top = if (opensAbove) {
+        val minTop = area.top + menuHeight + menuGap + pickerReserve
+        source.top.coerceIn(minTop, (area.bottom - stackHeight).coerceAtLeast(minTop))
+    } else {
+        source.top.coerceIn(area.top + pickerReserve, (area.bottom - menuHeight - menuGap - stackHeight).coerceAtLeast(area.top + pickerReserve))
+    }
     val preview = Rect(left, top, left + previewWidth, top + previewHeight)
     val menuLeft = (if (tailOnRight) preview.right - menuWidth else preview.left).coerceIn(area.left, (area.right - menuWidth).coerceAtLeast(area.left))
-    val menu = Rect(menuLeft, preview.top + stackHeight + menuGap, menuLeft + menuWidth, preview.top + stackHeight + menuGap + menuHeight)
+    val menu = if (opensAbove) {
+        val menuBottom = preview.top - pickerReserve - menuGap
+        Rect(menuLeft, menuBottom - menuHeight, menuLeft + menuWidth, menuBottom)
+    } else {
+        Rect(menuLeft, preview.top + stackHeight + menuGap, menuLeft + menuWidth, preview.top + stackHeight + menuGap + menuHeight)
+    }
     val bar = if (showReactions) Rect(area.left, preview.top - 5f * density - pickerHeight, area.right, preview.top - 5f * density + MessageContextMotion.TailExtent * density) else null
-    return MessageContextPlacement(preview, menu, bar, previewScale)
+    return MessageContextPlacement(preview, menu, bar, previewScale, opensAbove)
 }

@@ -63,6 +63,10 @@ private fun initialMessages() = listOf(
     DemoMessage(4, true, "Evening Mix", resource = true),
     DemoMessage(5, false, "Perfect — thank you!\nI'll bring the speakers and something to eat. Let's meet outside the station."),
     DemoMessage(6, true, "👍"),
+    DemoMessage(7, false, "Should we grab coffee on the way over?"),
+    DemoMessage(8, true, "Sounds great, the corner spot is open until 8."),
+    DemoMessage(9, false, "Awesome, I'll head out in ten minutes."),
+    DemoMessage(10, true, "See you soon!"),
 )
 
 private val MessageReactions = listOf(
@@ -84,7 +88,7 @@ internal fun MessageBubblesDemo(
     val clipboard = LocalClipboardManager.current
     val messages = remember { mutableStateListOf<DemoMessage>().apply { addAll(initialMessages()) } }
     val customReactions = remember { mutableStateMapOf<Int, GlasmioMessageReaction>() }
-    var nextId by remember { mutableIntStateOf(7) }
+    var nextId by remember { mutableIntStateOf(11) }
     var expandedId by remember { mutableStateOf<Int?>(null) }
     var editorMessageId by remember { mutableStateOf<Int?>(null) }
     var editing by remember { mutableStateOf(false) }
@@ -159,7 +163,7 @@ internal fun MessageBubblesDemo(
                     messages.clear()
                     messages.addAll(initialMessages())
                     customReactions.clear()
-                    nextId = 7
+                    nextId = 11
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
             ) { Text("Reset Messages") }

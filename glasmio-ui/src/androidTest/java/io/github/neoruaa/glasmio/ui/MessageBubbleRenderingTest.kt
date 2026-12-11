@@ -86,12 +86,18 @@ class MessageBubbleRenderingTest {
                     val result = placeMessageContext(source, viewport,
                         List(7) { GlasmioCascadingMenuItem("Action $it") }, true, right, 1f)
                     assertTrue(result.preview.top >= viewport.top)
+                    assertTrue(result.preview.bottom <= viewport.bottom)
                     assertTrue(result.preview.left >= viewport.left)
                     assertTrue(result.preview.right <= viewport.right)
+                    assertTrue(result.menu.top >= viewport.top)
                     assertTrue(result.menu.bottom <= viewport.bottom)
-                    assertTrue(result.menu.top > result.preview.bottom)
                     assertTrue(result.reactions!!.top >= viewport.top)
-                    assertTrue(result.reactions.bottom < result.menu.top)
+                    if (result.opensAbove) {
+                        assertTrue(result.menu.bottom < result.reactions.top)
+                    } else {
+                        assertTrue(result.menu.top > result.preview.bottom)
+                        assertTrue(result.reactions.bottom < result.menu.top)
+                    }
                 }
             }
         }
